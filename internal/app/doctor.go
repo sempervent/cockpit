@@ -14,6 +14,6 @@ func RunDoctor(w io.Writer, configDir string) {
 	if w == nil {
 		w = os.Stdout
 	}
-	rep := (health.Ctx{ConfigDir: configDir, Tmux: &tmux.Client{}}).BuildReport(context.Background())
+	rep := (health.Ctx{ConfigDir: configDir, Tmux: &tmux.Client{}, WithConsistency: true}).BuildReport(context.Background())
 	_, _ = io.WriteString(w, rep.String())
 }

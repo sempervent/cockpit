@@ -1,5 +1,4 @@
-// Package health aggregates high-level health checks (config, tmux, state path).
-// Runtime state verification is added when the sqlite store exists.
+// Package health aggregates high-level health checks (config, tmux, state path, optional consistency).
 package health
 
 import (
@@ -10,7 +9,10 @@ import (
 	"strings"
 
 	"github.com/joshuagrant/cockpit/internal/config"
+	"github.com/joshuagrant/cockpit/internal/inspect"
+	"github.com/joshuagrant/cockpit/internal/state"
 	"github.com/joshuagrant/cockpit/internal/tmux"
+	"github.com/joshuagrant/cockpit/pkg/models"
 )
 
 // Check is a single line result for [Report.String].
@@ -62,6 +64,8 @@ func (r *Report) String() string {
 type Ctx struct {
 	ConfigDir string
 	Tmux      *tmux.Client
+	// If true, [BuildReport] opens the sqlite store and runs [inspect.Engine.Counts] (best effort).
+	WithConsistency bool
 }
 
 // BuildReport loads config, validates it, and probes tmux for a [Report].
@@ -73,14 +77,20 @@ func (ctx Ctx) BuildReport(_ context.Context) *Report {
 		return r
 	}
 
+	tc := ctx.Tmux
+	if tc == nil {
+		tc = &tmux.Client{}
+	}
+
 	loaded, err := config.LoadDir(ctx.ConfigDir)
 	if err != nil {
 		r.Errors = append(r.Errors, fmt.Errorf("config: %w", err))
 		r.Checks = append(r.Checks, Check{Name: "config", OK: false, Note: "load failed"})
 		r.Checks = append(r.Checks, Check{Name: "state_db", OK: true, Note: "skipped (config not loaded)"})
 	} else {
-		if v := config.Validate(loaded); v != nil {
-			r.Errors = append(r.Errors, fmt.Errorf("config validate: %w", v))
+		valErr := config.Validate(loaded)
+		if valErr != nil {
+			r.Errors = append(r.Errors, fmt.Errorf("config validate: %w", valErr))
 			r.Checks = append(r.Checks, Check{Name: "config", OK: false, Note: "invalid"})
 		} else {
 			r.Checks = append(r.Checks, Check{Name: "config", OK: true, Note: loaded.ConfigDir})
@@ -91,11 +101,10 @@ func (ctx Ctx) BuildReport(_ context.Context) *Report {
 		} else {
 			r.Checks = append(r.Checks, Check{Name: "state_db", OK: true, Note: "not set (deferred to sqlite store)"})
 		}
-	}
-
-	tc := ctx.Tmux
-	if tc == nil {
-		tc = &tmux.Client{}
+		if valErr == nil && ctx.WithConsistency {
+			ld := loaded
+			applyConsistencyChecks(context.Background(), &ld, tc, r)
+		}
 	}
 	if !tc.IsAvailable() {
 		r.Errors = append(r.Errors, fmt.Errorf("tmux: not on PATH or not found"))
@@ -164,4 +173,31 @@ func expandTildeHome(p string) string {
 	}
 	// ~other user — not expanded
 	return p
+}
+
+func applyConsistencyChecks(ctx context.Context, b *models.Bundle, tc *tmux.Client, r *Report) {
+	p := config.StateDBPath(b.Global)
+	st, err := state.Open(p)
+	if err != nil {
+		r.Errors = append(r.Errors, fmt.Errorf("consistency: state db: %w", err))
+		r.Checks = append(r.Checks, Check{Name: "consistency", OK: false, Note: "could not open state: " + err.Error()})
+		return
+	}
+	defer st.Close()
+	en := inspect.NewEngine(b, st, tc)
+	c, err := en.Counts(ctx)
+	if err != nil {
+		r.Checks = append(r.Checks, Check{Name: "consistency", OK: false, Note: err.Error()})
+		return
+	}
+	if c.StateErr != "" {
+		r.Checks = append(r.Checks, Check{Name: "consistency", OK: false, Note: c.StateErr})
+		return
+	}
+	note := fmt.Sprintf("workspaces %d, healthy %d, stale %d, drifted %d, orphan tmux %d", c.Workspaces, c.Healthy, c.Stale, c.Drifted, c.OrphanTmux)
+	deg := c.TmuxErr != "" || c.Stale > 0 || c.Drifted > 0 || c.OrphanTmux > 0
+	if c.TmuxErr != "" {
+		note = note + " (" + c.TmuxErr + ")"
+	}
+	r.Checks = append(r.Checks, Check{Name: "consistency", OK: !deg, Note: note})
 }

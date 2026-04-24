@@ -70,10 +70,60 @@ func main() {
 			code = 1
 		}
 	case rest[0] == "workspace" && len(rest) == 3 && rest[1] == "inspect":
-		if e := app.RunWorkspaceInspect(os.Stdout, dir, rest[2]); e != nil {
+		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2]); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
 			code = 1
 		}
+	case rest[0] == "inspect" && len(rest) == 2 && rest[1] == "sessions":
+		if e := app.RunInspectSessions(os.Stdout, dir); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
+			code = 1
+		}
+	case rest[0] == "inspect" && len(rest) >= 3 && rest[1] == "workspace":
+		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2]); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
+			code = 1
+		}
+	case rest[0] == "repair" && len(rest) >= 3 && rest[1] == "workspace":
+		wid := rest[2]
+		rrest, markStale, rebind, reason, _ := app.ParseRepairFlags(rest[3:])
+		if len(rrest) > 0 {
+			_, _ = fmt.Fprintln(os.Stderr, "unexpected args:", strings.Join(rrest, " "))
+			code = 1
+			break
+		}
+		switch {
+		case markStale && !rebind:
+			if e := app.RunRepairMarkStale(os.Stdout, dir, wid, reason); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
+				code = 1
+			}
+		case rebind && !markStale:
+			if e := app.RunRepairRebind(os.Stdout, dir, wid); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
+				code = 1
+			}
+		default:
+			_, _ = fmt.Fprintln(os.Stderr, "repair workspace: specify exactly one of --mark-stale or --rebind-if-same-plan")
+			code = 1
+		}
+	case rest[0] == "repair" && len(rest) >= 3 && rest[1] == "orphan-sessions":
+		if len(rest) == 3 && rest[2] == "--list" {
+			if e := app.RunOrphanList(os.Stdout, dir); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
+				code = 1
+			}
+			break
+		}
+		if len(rest) == 4 && rest[2] == "--remove" {
+			if e := app.RunOrphanRemove(os.Stdout, dir, rest[3]); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
+				code = 1
+			}
+			break
+		}
+		_, _ = fmt.Fprintln(os.Stderr, "repair orphan-sessions: use --list or --remove <exact-session-name>")
+		code = 1
 	case rest[0] == "resume" && len(rest) == 3 && rest[1] == "workspace":
 		if e := app.RunResumeWorkspace(os.Stdout, dir, rest[2]); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "resume: %v\n", e)
@@ -97,12 +147,16 @@ Usage:
   blackframe [flags] <command>
 
 Commands:
-  doctor                     Print config + tmux + state path health
+  doctor                     Config + tmux + state + SQLite/tmux consistency (best effort)
   config validate            Load and validate YAML
   tmux inspect              Show tmux version and list sessions
-  open workspace <id>       Open template id or existing workspace id [--target-type k] --target-id id
+  open workspace <id>       Open template or workspace id [--target-type k] --target-id id
   workspace list            List persisted workspaces
-  workspace inspect <id>   Show workspace, bindings, tmux presence
+  workspace inspect <id>    Detailed inspect (same as: inspect workspace <id>)
+  inspect sessions         Correlate all workspaces, pane counts, and orphan tmux
+  inspect workspace <id>   Detailed consistency + bindings vs live panes
+  repair workspace <id> --mark-stale | --rebind-if-same-plan  [--reason text]
+  repair orphan-sessions --list | --remove <exact-tmux-session>
   resume workspace <id>     If tmux session exists, last-attached; else mark stale
   help                       Show this help
 
