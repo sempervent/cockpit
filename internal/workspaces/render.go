@@ -9,7 +9,8 @@ import (
 	"github.com/joshuagrant/cockpit/pkg/models"
 )
 
-func findTemplate(b *models.Bundle, id string) (*models.WorkspaceTemplate, error) {
+// FindTemplate returns a workspace template by id from the bundle.
+func FindTemplate(b *models.Bundle, id string) (*models.WorkspaceTemplate, error) {
 	if id == "" {
 		return nil, fmt.Errorf("empty template or workspace id")
 	}

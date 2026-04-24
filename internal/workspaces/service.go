@@ -57,7 +57,7 @@ func (s *Service) OpenByName(ctx context.Context, name, targetTypeS, targetID st
 		return "", e
 	}
 	// not a workspace id — try template
-	t, err := findTemplate(s.Bundle, name)
+	t, err := FindTemplate(s.Bundle, name)
 	if err != nil {
 		return "", fmt.Errorf("open: %q is not a known workspace id and not a template: %v", name, err)
 	}
@@ -214,7 +214,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 	if !s.TC.IsAvailable() {
 		return "", fmt.Errorf("tmux: not on PATH")
 	}
-	t, err := findTemplate(s.Bundle, w.TemplateID)
+	t, err := FindTemplate(s.Bundle, w.TemplateID)
 	if err != nil {
 		return "", err
 	}
