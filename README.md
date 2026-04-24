@@ -7,12 +7,18 @@
 ## What is implemented (workspace spine)
 
 - Declarative YAML under a config directory: `config.yaml` (incl. `app.state_db`), `hosts.yaml`, `clusters.yaml`, `projects.yaml`, `tools.yaml`, `workspaces.yaml` — see the “Configuration files” section in [SPEC.md](SPEC.md).
-- **Runtime state (SQLite),** in [`internal/state`](internal/state): `workspaces`, `pane_bindings`, `workspace_events`; schema in migration v1, unique `(template_id, target_type, target_id)` to pin one record per target.
+- **Runtime state (SQLite),** in [`internal/state`](internal/state): `workspaces`, `pane_bindings`, `workspace_events`; migrations v1–v2 (v2 adds `last_inspected_at`, `stale_reason`, `reconcile_note` on `workspaces`), unique `(template_id, target_type, target_id)`.
 - **Workspace services** in [`internal/workspaces`](internal/workspaces): template + target resolution; **launch plan** (session name, windows, panes, rendered `sh -c` commands from tools.yaml); `ApplyPlan` drives tmux via **only** the adapter; **reopen** rebuilds a session when the DB record exists but tmux is empty.
+- **Inspection** in [`internal/inspect`](internal/inspect): correlates SQLite, config, and live [`internal/tmux`](internal/tmux) (windows and panes per session via [`ListLiveSession`](internal/tmux/livesession.go)); classifies **healthy** / **stale** (DB row, tmux session gone) / **drifted** (session exists but pane counts or `pane_id` sets differ) / **orphan** tmux (prefix `session_prefix-…` and no `workspaces.tmux_session` match).
 - **Target resolution** in [`internal/targets`](internal/targets) for `host`, `cluster`, and `project` (from YAML registries).
-- **CLI** (text only; no Bubble Tea shell in this step): `config validate`, `tmux inspect`, `doctor`, plus:
+- **CLI** (text only; no thick TUI in this pass): `config validate`, `tmux inspect`, **doctor** (includes sqlite↔tmux **consistency** counts), plus:
   - `open workspace <template-id | workspace-id> [--target-type T] --target-id ID`
-  - `workspace list`, `workspace inspect <id>`
+  - `workspace list`, `workspace inspect <id>` (full inspect text; same as `inspect workspace <id>`)
+  - `inspect sessions` — all workspaces, pane **DB vs live** summary, **orphan** session names
+  - `inspect workspace <id>` — detailed per-pane line-up
+  - `repair workspace <id> --mark-stale` — only if tmux has **no** that session; records `stale_reason` (refuses if session still exists)
+  - `repair workspace <id> --rebind-if-same-plan` — rewrites `pane_bindings` to live `pane_id` / window index when **per-window** pane **counts** match the current **template+target** plan; refuses if shape differs
+  - `repair orphan-sessions --list` / `repair orphan-sessions --remove <exact-tmux-name>` — **remove** only for prefix-managed names **not** bound in SQLite, and only when the name appears in the current `--list` (kills the tmux session)
   - `resume workspace <id>`
 - **Tests** for state, plan/split, naming, targets, and existing config/tmux parsers.
 
@@ -34,7 +40,7 @@
 
 **Still not built (by design in this pass)**
 
-- Bubble Tea home/palette, session **inspector** UI, “large” TUI, plugins, web UI, hooks, or embedded terminal emulation.
+- Bubble Tea home/palette, **rich** TUI session inspector, plugins, web UI, hook daemons, or embedded terminal emulation.
 - [Ctrl-a](https://en.wikipedia.org/wiki/Control-a) is intentionally unused as an app prefix; keymap hints in config are not enforced here.
 
 ## Requirements
@@ -78,10 +84,26 @@ go run ./cmd/blackframe open workspace project-coding --target-id onnx-grafana
 
 go run ./cmd/blackframe workspace list
 go run ./cmd/blackframe workspace inspect <workspace-id>
+# or: go run ./cmd/blackframe inspect workspace <id>
+go run ./cmd/blackframe inspect sessions
+
+# Stale / drift / repair (read semantics below)
+go run ./cmd/blackframe repair workspace <id> --mark-stale
+go run ./cmd/blackframe repair workspace <id> --rebind-if-same-plan
+go run ./cmd/blackframe repair orphan-sessions --list
+go run ./cmd/blackframe repair orphan-sessions --remove blackframe-orphan-example
 
 # If the tmux session is still there
 go run ./cmd/blackframe resume workspace <workspace-id>
 ```
+
+**Truth model (stale, drift, orphan, ownership)**
+
+- **App-owned tmux session** names: `session_prefix` + `-` + **workspace id** (see above), e.g. `blackframe-foo--host--a`. A bare `blackframe` session (no id suffix) is **not** treated as managed. Detection uses **prefix + hyphen + more characters**; keep names aligned with [SessionName](internal/workspaces/naming.go).
+- **stale (workspace row):** SQLite says `tmux_session` X, and `has-session` for X is false. DB `status` may be updated by `resume` or **repair --mark-stale** with a `stale_reason` string.
+- **drifted:** Session exists, but the set of `#{pane_id}` in tmux does not match stored `pane_bindings` (or counts differ), e.g. manual splits or a killed pane.
+- **orphan (tmux):** A session name matches the managed **prefix** pattern but **no** `workspaces.tmux_session` equals that name. Not auto-deleted; use `repair orphan-sessions --list` and optional `--remove` (explicit, exact name, must still appear in the list).
+- **rebind** does not recreate layout; it only reassociates **existing** layout rows in SQLite to live `pane_id`s when the **per-window** pane count matches the **current** `BuildPlan` for the stored `template_id`+target. If you reordered/renamed windows in tmux, rebind is **refused** until the shape matches.
 
 | Env / flag | Role |
 |------------|------|
