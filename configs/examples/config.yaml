@@ -1,0 +1,18 @@
+app:
+  default_shell: /bin/bash
+  state_db: ~/.local/share/blackframe/state.db
+  log_file: ~/.local/state/blackframe/app.log
+  prefer_tmux_control_mode: false
+ui:
+  theme: auto
+  show_icons: true
+  confirm_destructive_actions: true
+tmux:
+  session_prefix: blackframe
+  socket_name: ""
+  prefer_current_client: true
+  create_detached_by_default: false
+keys:
+  palette: ":"
+  search: "/"
+  help: "?"

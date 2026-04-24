@@ -1,0 +1,44 @@
+tools:
+  - id: shell
+    label: shell
+    kind: shell
+    command: "exec ${SHELL:-/bin/bash}"
+    interactive: true
+  - id: ssh
+    label: ssh
+    kind: remote-shell
+    command: "ssh {{ .Target.SSH }}"
+    requires_target_type: host
+    interactive: true
+  - id: k9s
+    label: k9s
+    kind: cluster-ui
+    command: "k9s --context {{ .Target.KubeContext }}"
+    requires_target_type: cluster
+    interactive: true
+  - id: btop
+    label: btop
+    kind: monitor
+    command: "btop"
+    interactive: true
+  - id: codex
+    label: codex
+    kind: agent-cli
+    command: "codex"
+    requires_target_type: project
+    interactive: true
+  - id: lazydocker
+    label: lazydocker
+    kind: docker
+    command: "lazydocker"
+    interactive: true
+  - id: nvim
+    label: nvim
+    kind: editor
+    command: "nvim"
+    interactive: true
+  - id: stern
+    label: stern
+    kind: log
+    command: "stern"
+    interactive: true

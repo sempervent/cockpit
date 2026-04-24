@@ -1,0 +1,39 @@
+templates:
+  - id: cluster-triage
+    label: Cluster Triage
+    description: Kubernetes triage (k9s, shells, follow logs)
+    tags: [kubernetes, triage]
+    target_types: [cluster]
+    windows:
+      - name: main
+        focus: true
+        panes:
+          - tool: k9s
+            target: "{{ .Cluster }}"
+          - tool: shell
+            command: "kubectl config use-context {{ .Cluster.KubeContext }} && exec $SHELL"
+            split: right
+          - tool: shell
+            command: "kubectl get pods -A -w"
+            split: bottom
+          - tool: shell
+            command: "stern"
+            split: bottom
+
+  - id: host-debug
+    label: Host Debug
+    description: "Standard host debugging workspace (SPEC 18 example)"
+    target_types: [host]
+    windows:
+      - name: main
+        panes:
+          - tool: ssh
+            target_ref: primary
+          - tool: btop
+            split: right
+          - tool: shell
+            command: "journalctl -f 2>/dev/null || true"
+            split: bottom
+          - tool: shell
+            command: "exec ${SHELL:-/bin/bash}"
+            split: bottom

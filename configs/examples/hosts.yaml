@@ -1,0 +1,11 @@
+hosts:
+  - id: gateway
+    label: gateway
+    ssh: root@gateway
+    tags: [network, opnsense, critical]
+    notes: OPNsense segmented lab gateway
+  - id: pi-k3s-0
+    label: pi-k3s-0
+    ssh: sempervent@pi-k3s-0
+    tags: [k3s, arm64, cluster]
+    env: dev

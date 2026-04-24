@@ -1,0 +1,7 @@
+clusters:
+  - id: homelab
+    label: homelab
+    kube_context: homelab
+    default_namespace: default
+    tags: [kubernetes, k3s]
+    notes: "Primary homelab k3s cluster"

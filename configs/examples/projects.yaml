@@ -1,0 +1,6 @@
+projects:
+  - id: onnx-grafana
+    label: ONNX Grafana Plugin
+    path: /apps/onnx-grafana
+    tags: [go, typescript, grafana, ai]
+    notes: "Example project path; adjust to a real checkout on your machine"
