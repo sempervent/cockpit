@@ -170,6 +170,11 @@ CREATE INDEX IF NOT EXISTS idx_events_ws ON workspace_events(workspace_id, creat
 CREATE UNIQUE INDEX IF NOT EXISTS uq_workspaces_template_target
 	ON workspaces (template_id, target_type, target_id);
 `,
+	2: `
+ALTER TABLE workspaces ADD COLUMN last_inspected_at TEXT;
+ALTER TABLE workspaces ADD COLUMN stale_reason TEXT;
+ALTER TABLE workspaces ADD COLUMN reconcile_note TEXT;
+`,
 }
 
 // now is injectable in tests

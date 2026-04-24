@@ -6,13 +6,15 @@ import (
 	"fmt"
 )
 
+const sqlWorkspaceColumns = `id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at, last_inspected_at, stale_reason, reconcile_note`
+
 // CreateWorkspace inserts a new workspace record.
 func (s *Store) CreateWorkspace(ctx context.Context, w Workspace) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO workspaces (id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		INSERT INTO workspaces (id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at, last_inspected_at, stale_reason, reconcile_note)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		w.ID, w.Name, w.TemplateID, w.TargetType, w.TargetID, w.TmuxSession, w.Status,
-		w.CreatedAt, w.UpdatedAt, nullStr(w.LastAttachedAt),
+		w.CreatedAt, w.UpdatedAt, nullStr(w.LastAttachedAt), nullStr(w.LastInspectedAt), nullStr(w.StaleReason), nullStr(w.ReconcileNote),
 	)
 	if err != nil {
 		return fmt.Errorf("state: create workspace %q: %w", w.ID, err)
@@ -26,11 +28,12 @@ func (s *Store) GetWorkspace(ctx context.Context, id string) (Workspace, error) 
 		return Workspace{}, fmt.Errorf("state: get workspace: empty id")
 	}
 	var w Workspace
-	var last sql.NullString
+	var last, ins, sreason, rnote sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at
+		SELECT `+sqlWorkspaceColumns+`
 		FROM workspaces WHERE id = ?`, id).Scan(
 		&w.ID, &w.Name, &w.TemplateID, &w.TargetType, &w.TargetID, &w.TmuxSession, &w.Status, &w.CreatedAt, &w.UpdatedAt, &last,
+		&ins, &sreason, &rnote,
 	)
 	if err == sql.ErrNoRows {
 		return Workspace{}, fmt.Errorf("%w: workspace id %q", ErrNotFound, id)
@@ -39,18 +42,22 @@ func (s *Store) GetWorkspace(ctx context.Context, id string) (Workspace, error) 
 		return Workspace{}, fmt.Errorf("state: get workspace %q: %w", id, err)
 	}
 	w.LastAttachedAt = scanNullStr(last)
+	w.LastInspectedAt = scanNullStr(ins)
+	w.StaleReason = scanNullStr(sreason)
+	w.ReconcileNote = scanNullStr(rnote)
 	return w, nil
 }
 
 // GetWorkspaceByTemplateTarget returns a workspace for (template_id, target_type, target_id) if one exists, else an error.
 func (s *Store) GetWorkspaceByTemplateTarget(ctx context.Context, templateID, targetType, targetID string) (Workspace, error) {
 	var w Workspace
-	var last sql.NullString
+	var last, ins, sreason, rnote sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at
+		SELECT `+sqlWorkspaceColumns+`
 		FROM workspaces WHERE template_id = ? AND target_type = ? AND target_id = ?
 		ORDER BY created_at ASC LIMIT 1`, templateID, targetType, targetID).Scan(
 		&w.ID, &w.Name, &w.TemplateID, &w.TargetType, &w.TargetID, &w.TmuxSession, &w.Status, &w.CreatedAt, &w.UpdatedAt, &last,
+		&ins, &sreason, &rnote,
 	)
 	if err == sql.ErrNoRows {
 		return Workspace{}, fmt.Errorf("%w: template %q / %s / %q", ErrNotFound, templateID, targetType, targetID)
@@ -59,13 +66,16 @@ func (s *Store) GetWorkspaceByTemplateTarget(ctx context.Context, templateID, ta
 		return Workspace{}, fmt.Errorf("state: query workspace by target: %w", err)
 	}
 	w.LastAttachedAt = scanNullStr(last)
+	w.LastInspectedAt = scanNullStr(ins)
+	w.StaleReason = scanNullStr(sreason)
+	w.ReconcileNote = scanNullStr(rnote)
 	return w, nil
 }
 
 // ListWorkspaces returns all workspaces, newest [Workspace.UpdatedAt] first.
 func (s *Store) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, template_id, target_type, target_id, tmux_session, status, created_at, updated_at, last_attached_at
+		SELECT `+sqlWorkspaceColumns+`
 		FROM workspaces ORDER BY updated_at DESC, id`)
 	if err != nil {
 		return nil, fmt.Errorf("state: list workspaces: %w", err)
@@ -78,11 +88,14 @@ func scanWorkspaceRows(rows *sql.Rows) ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		var last sql.NullString
-		if err := rows.Scan(&w.ID, &w.Name, &w.TemplateID, &w.TargetType, &w.TargetID, &w.TmuxSession, &w.Status, &w.CreatedAt, &w.UpdatedAt, &last); err != nil {
+		var last, ins, sreason, rnote sql.NullString
+		if err := rows.Scan(&w.ID, &w.Name, &w.TemplateID, &w.TargetType, &w.TargetID, &w.TmuxSession, &w.Status, &w.CreatedAt, &w.UpdatedAt, &last, &ins, &sreason, &rnote); err != nil {
 			return nil, err
 		}
 		w.LastAttachedAt = scanNullStr(last)
+		w.LastInspectedAt = scanNullStr(ins)
+		w.StaleReason = scanNullStr(sreason)
+		w.ReconcileNote = scanNullStr(rnote)
 		out = append(out, w)
 	}
 	return out, rows.Err()
@@ -111,6 +124,56 @@ func (s *Store) UpdateWorkspaceTmuxSession(ctx context.Context, id, tmuxSession,
 	_, err := s.db.ExecContext(ctx, `UPDATE workspaces SET tmux_session = ?, updated_at = ? WHERE id = ?`, tmuxSession, updatedAt, id)
 	if err != nil {
 		return fmt.Errorf("state: update tmux session for %q: %w", id, err)
+	}
+	return nil
+}
+
+// SetLastInspectedAt sets last_inspected_at and updated_at (used by inspect and repair).
+func (s *Store) SetLastInspectedAt(ctx context.Context, id, inspectedAt, updatedAt string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE workspaces SET last_inspected_at = ?, updated_at = ? WHERE id = ?`, inspectedAt, updatedAt, id)
+	if err != nil {
+		return fmt.Errorf("state: set last_inspected for %q: %w", id, err)
+	}
+	return nil
+}
+
+// SetWorkspaceReconcileNote sets short reconcile text (e.g. after repair) and updated_at.
+func (s *Store) SetWorkspaceReconcileNote(ctx context.Context, id, note, updatedAt string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE workspaces SET reconcile_note = ?, updated_at = ? WHERE id = ?`, note, updatedAt, id)
+	if err != nil {
+		return fmt.Errorf("state: set reconcile note for %q: %w", id, err)
+	}
+	return nil
+}
+
+// MarkWorkspaceStaleForMissingSession sets status, stale_reason, last_inspected_at, updated_at, clears stale-only confusion by replacing reason.
+func (s *Store) MarkWorkspaceStaleForMissingSession(ctx context.Context, id, updatedAt, reason string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE workspaces SET status = ?, updated_at = ?, last_inspected_at = ?, stale_reason = ?, reconcile_note = NULL
+		WHERE id = ?`, StatusStale, updatedAt, updatedAt, reason, id)
+	if err != nil {
+		return fmt.Errorf("state: mark workspace stale for %q: %w", id, err)
+	}
+	return nil
+}
+
+// SetWorkspaceStatusActive clears stale_reason; sets last_inspected_at, optional reconcile note.
+func (s *Store) SetWorkspaceStatusActiveWithNote(ctx context.Context, id, updatedAt, lastIns, reconcile string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE workspaces SET status = ?, updated_at = ?, last_inspected_at = ?, stale_reason = NULL, reconcile_note = ?
+		WHERE id = ?`, StatusActive, updatedAt, lastIns, reconcile, id)
+	if err != nil {
+		return fmt.Errorf("state: set active for %q: %w", id, err)
+	}
+	return nil
+}
+
+// UpdatePaneBindingTmuxTarget updates live tmux window/pane targets after a deterministic rebind.
+func (s *Store) UpdatePaneBindingTmuxTarget(ctx context.Context, id int64, winID, paneID, st, at string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE pane_bindings SET tmux_window_id = ?, tmux_pane_id = ?, status = ?, updated_at = ? WHERE id = ?`, winID, paneID, st, at, id)
+	if err != nil {
+		return fmt.Errorf("state: update pane binding %d: %w", id, err)
 	}
 	return nil
 }

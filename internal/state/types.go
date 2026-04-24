@@ -9,16 +9,21 @@ var ErrNotFound = errors.New("state: not found")
 
 // Workspace is a persisted homelab workspace record.
 type Workspace struct {
-	ID             string
-	Name           string
-	TemplateID     string
-	TargetType     string
-	TargetID       string
-	TmuxSession    string
-	Status         string
-	CreatedAt      string
-	UpdatedAt      string
-	LastAttachedAt *string
+	ID              string
+	Name            string
+	TemplateID      string
+	TargetType      string
+	TargetID        string
+	TmuxSession     string
+	Status          string
+	CreatedAt       string
+	UpdatedAt       string
+	LastAttachedAt  *string
+	LastInspectedAt *string
+	// StaleReason is set when status is stale (e.g. tmux session missing).
+	StaleReason *string
+	// ReconcileNote is a short last repair / inspect summary (not a log — see workspace_events).
+	ReconcileNote *string
 }
 
 // PaneBinding records which tmux pane ran which tool for a workspace.
