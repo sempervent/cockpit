@@ -37,3 +37,15 @@ templates:
           - tool: shell
             command: "exec ${SHELL:-/bin/bash}"
             split: bottom
+
+  - id: project-coding
+    label: Project coding
+    description: "Repo shell + editor (set projects.yaml path; tmux -c uses that as cwd; avoid cd in pane command)"
+    target_types: [project]
+    windows:
+      - name: main
+        panes:
+          - tool: shell
+            command: "exec $SHELL"
+          - tool: nvim
+            split: right
