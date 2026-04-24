@@ -51,6 +51,34 @@ func main() {
 		if e := app.RunTmuxInspect(os.Stdout); e != nil {
 			code = 1
 		}
+	case rest[0] == "open" && len(rest) > 2 && rest[1] == "workspace":
+		name := rest[2]
+		extra, tt, tid := app.ParseTargetFlags(rest[3:])
+		if len(extra) > 0 {
+			_, _ = fmt.Fprintln(os.Stderr, "unexpected args after `open workspace`:", strings.Join(extra, " "))
+			code = 1
+			break
+		}
+		if e := app.RunOpenWorkspace(os.Stdout, dir, name, tt, tid); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "open: %v\n", e)
+			logg.Error("open workspace", "err", e)
+			code = 1
+		}
+	case rest[0] == "workspace" && len(rest) == 2 && rest[1] == "list":
+		if e := app.RunWorkspaceList(os.Stdout, dir); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "list: %v\n", e)
+			code = 1
+		}
+	case rest[0] == "workspace" && len(rest) == 3 && rest[1] == "inspect":
+		if e := app.RunWorkspaceInspect(os.Stdout, dir, rest[2]); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
+			code = 1
+		}
+	case rest[0] == "resume" && len(rest) == 3 && rest[1] == "workspace":
+		if e := app.RunResumeWorkspace(os.Stdout, dir, rest[2]); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "resume: %v\n", e)
+			code = 1
+		}
 	default:
 		_, _ = fmt.Fprintf(os.Stderr, "unknown command: %s\n", strings.Join(rest, " "))
 		usage(os.Stderr)
@@ -63,16 +91,20 @@ func usage(w io.Writer) {
 	if w == nil {
 		w = os.Stderr
 	}
-	_, _ = io.WriteString(w, `blackframe — tmux-backed homelab cockpit (phase-1: config + health + tmux)
+	_, _ = io.WriteString(w, `blackframe — tmux-backed homelab cockpit (workspace + config + health)
 
 Usage:
   blackframe [flags] <command>
 
 Commands:
-  doctor            Print config + tmux health summary
-  config validate  Load and validate YAML
-  tmux inspect     Show tmux version and list sessions
-  help              Show this help
+  doctor                     Print config + tmux + state path health
+  config validate            Load and validate YAML
+  tmux inspect              Show tmux version and list sessions
+  open workspace <id>       Open template id or existing workspace id [--target-type k] --target-id id
+  workspace list            List persisted workspaces
+  workspace inspect <id>   Show workspace, bindings, tmux presence
+  resume workspace <id>     If tmux session exists, last-attached; else mark stale
+  help                       Show this help
 
 Flags:
   -C, --config-dir <path>   Config directory (default: ./configs/examples or $BLACKFRAME_CONFIG_DIR)
