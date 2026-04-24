@@ -33,6 +33,32 @@ func TestOpenMigrateAndWorkspace(t *testing.T) {
 	}
 }
 
+func TestSchemaMigrationV2Columns(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var v int
+	_ = st.DB().QueryRow("SELECT ifnull( (SELECT MAX(version) FROM _schema), 0)").Scan(&v)
+	if v < 2 {
+		t.Fatalf("expected migration >= 2, got %d", v)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	w := Workspace{ID: "k", Name: "n", TemplateID: "t", TargetType: "h", TargetID: "1", TmuxSession: "gone", Status: StatusActive, CreatedAt: now, UpdatedAt: now}
+	_ = st.CreateWorkspace(context.Background(), w)
+	if e := st.MarkWorkspaceStaleForMissingSession(context.Background(), "k", now, "test"); e != nil {
+		t.Fatal(e)
+	}
+	g, e2 := st.GetWorkspace(context.Background(), "k")
+	if e2 != nil {
+		t.Fatal(e2)
+	}
+	if g.Status != StatusStale || g.StaleReason == nil || *g.StaleReason != "test" {
+		t.Fatalf("stale: %#v", g)
+	}
+}
+
 func TestPaneBinding(t *testing.T) {
 	dir := t.TempDir()
 	st, err := Open(filepath.Join(dir, "a.db"))
