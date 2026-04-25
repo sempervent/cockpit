@@ -175,6 +175,24 @@ ALTER TABLE workspaces ADD COLUMN last_inspected_at TEXT;
 ALTER TABLE workspaces ADD COLUMN stale_reason TEXT;
 ALTER TABLE workspaces ADD COLUMN reconcile_note TEXT;
 `,
+	3: `
+CREATE TABLE IF NOT EXISTS templates (
+	id TEXT NOT NULL PRIMARY KEY,
+	name TEXT NOT NULL,
+	source_format TEXT NOT NULL,
+	source_path TEXT,
+	schema_version INTEGER NOT NULL DEFAULT 1,
+	canonical_json TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	hash TEXT NOT NULL,
+	is_builtin INTEGER NOT NULL DEFAULT 0,
+	is_imported INTEGER NOT NULL DEFAULT 1,
+	raw_source TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_templates_hash ON templates(hash);
+CREATE INDEX IF NOT EXISTS idx_templates_name ON templates(name);
+`,
 }
 
 // now is injectable in tests
