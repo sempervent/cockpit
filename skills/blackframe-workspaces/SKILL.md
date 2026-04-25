@@ -1,64 +1,90 @@
-# blackframe-workspaces
+---
+name: blackframe-workspaces
+description: Use when modifying blackframe workspace state, target resolution, planning, open/reopen/resume flows, tmux launch integration through the adapter, or execution behavior in internal/workspaces and related state code.
+---
 
-## 1. Purpose
+# Blackframe Workspaces
 
-Describe how **workspaces** are created, persisted, **planned**, and **applied via tmux**, and where execution logic is allowed. This is the skill for `internal/workspaces`, workspace-related `internal/state`, **`internal/tmux`** usage from orchestration, and target resolution for launch.
+## Purpose
 
-## 2. When to use this skill
+This skill covers workspace execution: resolving template+target intent, building a launch plan, applying it through the tmux adapter, and persisting ownership in SQLite.
 
-- Changing `open workspace`, `open template`, `resume`, layout, session naming, or workspace rows.
-- Editing `BuildPlan`, `BuildPlanFromIR`, `ApplyPlan`, `RepairSamePlan`, `Service`.
-- Adding tmux **operations** — implement in `internal/tmux`, call from workspaces (not from UI).
+## When To Use
 
-## 3. Core concepts
+Use this for changes in `internal/workspaces`, workspace state tables, target-aware open/resume flows, or behavior behind `open workspace`, `open template`, and `resume workspace`.
 
-- **Workspace (runtime):** SQLite row: id, human name, **`template_id`** (logical template id from IR **or** historical id), `target_type` / `target_id`, **`tmux_session`**, status, timestamps, inspect/repair columns (v2).
-- **Workspace id vs template id:** Persisted workspace id is a **slug** `BuildBaseWorkspaceID(templateID, targetType, targetID)` with collision suffixes; **template_id** on the row is the **template key used for replanning** (bundle id or IR `id` / import semantics — see templates skill). **tmux session name:** `SessionName(prefix, workspaceID)` = `{session_prefix}-{workspace-id}` (no raw colons in workspace id — tmux parsing).
-- **Open flow:** `Service.OpenByName` — if name matches **`workspaces.id`**, resume/reopen path; else **`ResolveTemplateIR`** then `openNewFromTemplate` or reopen. Output prefixes **`Resolved:`** lines (workspace vs template resolution).
-- **Plan:** `BuildPlanFromIR` expands IR → `LaunchPlan` (windows, `PaneStep` with rendered shell command, tmux split enum). **`BuildPlan`** (bundle template) converts YAML template → IR then delegates — do not duplicate split/tool logic.
-- **Apply:** `ApplyPlan(ctx, tmux.Client, plan)` — creates session/windows/splits; **only** `internal/tmux` executes tmux.
-- **Targets:** `internal/targets` — `FromBundle`, `ParseKind`, `InferTargetKinds`, `Data` for `text/template` rendering of tool commands.
-- **Reopen:** If DB row exists but session missing, rebuild layout from **current** template+target plan (`RepairSamePlan` = kill session if present + `ApplyPlan`). **Resume** does **not** recreate tmux — only touches attach metadata / stale status.
+## Core Concepts
 
-## 4. What exists today
+- A workspace is a persisted operator context: template id, target type/id, tmux session name, status, timestamps, and pane bindings.
+- Workspace id is not template id. Current ids are slug-like `template--targetType--targetId`, with numeric suffixes on collision.
+- tmux session name is derived from configured prefix plus workspace id, using the current `SessionName` helper.
+- Pane ownership is recorded in `pane_bindings`; do not infer ownership from titles or screen contents.
+- Targets resolve through `internal/targets` from the loaded config bundle.
 
-- **`internal/workspaces`:** `service.go`, `plan.go`, `apply.go`, `render.go` (`RenderPaneCommand`, `FindTemplate` for bundle-only helpers), `naming.go`, tests.
-- **`internal/tmux`:** `client.go`, `launch_ops.go`, `parser.go`, `livesession.go`, types — **sole** tmux command surface.
-- **`internal/state`:** `workspaces.go`, migrations — `workspaces`, `pane_bindings`, `workspace_events`; unique `(template_id, target_type, target_id)`.
-- **CLI:** `internal/app` — `RunOpenWorkspace`, `RunOpenTemplate` (same resolution), workspace list/inspect, resume.
+## What Exists Today
 
-## 5. Rules / invariants
+- Workspace service: `internal/workspaces/service.go`.
+- Planning: `plan.go`, `render.go`.
+- tmux application: `apply.go`.
+- Naming: `naming.go`.
+- Runtime rows: `internal/state/workspaces.go`, `internal/state/types.go`.
+- Target registry lookup: `internal/targets`.
 
-- **All tmux mutation and discovery** used by workspace flows go through **`tmux.Client`** (or package-level funcs that only take `*tmux.Client`).
-- **Planner** consumes **Template IR** (`BuildPlanFromIR`), not raw multi-format structs.
-- **Do not** embed workspace open logic in Bubble Tea update loops — call services from `internal/app` or a thin backend interface.
-- **Repair semantics** that change layout vs bindings: see **blackframe-inspect-repair**; workspaces implements **reopen** and **ApplyPlan** truth.
+`OpenByName` first checks whether the name is a persisted workspace id. If so, it resumes when tmux exists or reopens when the session is missing. If not, it resolves the name as a template reference and opens a new or existing template+target workspace.
 
-## 6. Common pitfalls
+`RunOpenTemplate` uses the same behavior as `RunOpenWorkspace`; both route to `OpenByName`.
 
-- Calling `tmux` from `cmd`, `internal/app`, or `internal/ui`.
-- Diverging plan paths for “imported” vs “YAML” templates — must converge on IR + `BuildPlanFromIR`.
-- Assuming `resume` recreates sessions — it does not; use `open`.
+`ResumeWorkspace` only checks for the stored tmux session, updates `last_attached_at` when present, and marks stale if missing. It does not rebuild tmux.
 
-## 7. Safe extension points
+## Rules / Invariants
 
-- New **split directions** or layout options: extend `plan.go` + tmux adapter + clear errors for unsupported values.
-- New **target kinds:** `internal/targets` + config + validation + template `target_kinds`.
-- **Workspace events** / extra metadata: `workspace_events` + `state` helpers.
+- Execution belongs in `internal/workspaces` and `internal/tmux`.
+- tmux command construction belongs only in `internal/tmux`.
+- Workspace planning consumes Template IR, not raw source formats.
+- Persist pane bindings after launching; runtime state is part of the contract.
+- Do not mutate unrelated user tmux sessions.
+- Do not assume tmux state matches SQLite. Inspect before repair when consistency matters.
+- Keep open/reopen/resume semantics distinct.
 
-## 8. Validation / test expectations
+## Repair / Reopen Boundaries
 
-- `go test ./internal/workspaces/...`, `./internal/tmux/...`, `./internal/targets/...`.
-- Plan tests for splits, env prefix on panes, IR equivalence (`templates_ir_test.go`).
+- Reopen is an `open` behavior for a persisted workspace whose tmux session is missing.
+- Resume does not recreate sessions.
+- Inspect repair lives in `internal/inspect`.
+- Rebind repair rewrites pane target ids only when the live session shape matches the current plan.
+- Mark-stale repair records truth only when tmux confirms the session is gone.
 
-## 9. Related files and packages
+## Common Pitfalls
 
-| Role | Path |
-|------|------|
-| Orchestration | `internal/workspaces/service.go`, `apply.go`, `plan.go` |
-| tmux adapter | `internal/tmux/*` |
-| SQLite workspaces | `internal/state/workspaces.go`, `db.go` |
-| Targets | `internal/targets/resolve.go` |
-| Template resolution | `internal/templates/resolution.go` (called before plan) |
+- Duplicating template resolution in workspace code beyond the existing `templates.ResolveTemplateIR` path.
+- Making UI or CLI handlers build launch plans directly.
+- Treating target ids as free strings after planning begins; resolve them against config.
+- Forgetting to clean or recreate pane bindings on reopen.
+- Adding shell string interpolation where structured command assembly already exists.
 
-**Prerequisite:** [../blackframe-bootstrap/SKILL.md](../blackframe-bootstrap/SKILL.md). Pair with [../blackframe-templates/SKILL.md](../blackframe-templates/SKILL.md) when changing how `template_id` or template refs resolve.
+## Safe Extension Points
+
+- Extend `BuildPlanFromIR` when the template IR gains execution-relevant fields.
+- Extend `targets` when adding a new target kind, then validate it through workspace planning.
+- Add state columns through explicit migrations and small accessors.
+- Add app-layer wrappers in `internal/app` when CLI/TUI needs a clean entrypoint.
+
+## Validation / Test Expectations
+
+- Run `go test ./internal/workspaces ./internal/state ./internal/targets`.
+- Run `go test ./...` before finishing cross-package execution changes.
+- Add tests for naming, target validation, plan shape, and persisted state transitions.
+- Live tmux integration should be conservative and scoped to app-managed sessions.
+
+## Related Files And Packages
+
+- `internal/workspaces/service.go`
+- `internal/workspaces/plan.go`
+- `internal/workspaces/apply.go`
+- `internal/workspaces/naming.go`
+- `internal/state/workspaces.go`
+- `internal/state/types.go`
+- `internal/targets/resolve.go`
+- `internal/tmux/*`
+- `internal/app/workspace_cmd.go`
+

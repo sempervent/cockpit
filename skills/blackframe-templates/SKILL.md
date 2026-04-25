@@ -1,66 +1,91 @@
-# blackframe-templates
+---
+name: blackframe-templates
+description: Use when modifying blackframe template IR, YAML/JSON/TOML/HCL ingest, normalization, canonical SQLite storage, logical id resolution, import/export CLI flows, or template behavior used by workspace planning.
+---
 
-## 1. Purpose
+# Blackframe Templates
 
-Keep **template ingestion**, **canonical storage**, and **reference resolution** correct so planners never see format-specific snowflakes. Agents editing `internal/templates`, template-related CLI in `internal/app`, or `templates` SQLite schema should follow this.
+## Purpose
 
-## 2. When to use this skill
+This skill covers the template subsystem: ingest many formats, normalize to one Template IR, store canonical JSON, resolve references explicitly, and feed one planner path.
 
-- Adding or changing decoders (YAML/JSON/TOML/HCL), normalization, validation, export.
-- Changing `template import|validate|list|show|export` or resolution for `open`/`show`/`export` template refs.
-- Touching `templates` table migrations / `StoredTemplate` / `logical_id`.
+## When To Use
 
-## 3. Core concepts
+Use this for work in `internal/templates`, template-related state rows, `template validate|import|list|show|export`, or template references used by `open workspace` / `open template`.
 
-- **Template IR** (`internal/templates` — `IR`, `WindowIR`, `PaneIR`): single normalized model (identity, label, tags, `target_kinds`, variables, windows/panes, tool/command, split, cwd, env, focus, metadata).
-- **Ingest formats:** files decode → IR via per-format decoders; **not** parallel execution models.
-- **Normalization** (`NormalizeIR`, `ValidateTemplateIR`): canonical `target_kinds`, sorted/deduped tags/kinds, split aliases → `right`/`bottom`, etc.
-- **Canonical persistence:** SQLite `templates.canonical_json` (stable wire JSON with sorted map keys as `k`/`v` arrays) + **fingerprint** `hash` (unique); **`logical_id`** column (migration v4) mirrors IR `id` for queries — **metadata only**, not a second execution substrate.
-- **Resolution precedence** (template-only string; **workspace id** is handled first in `workspaces.Service.OpenByName`):  
-  **1)** `templates.id` (row UUID) → **2)** unique **`logical_id`** among imports → **3)** bundle `workspaces.yaml` template id.  
-  Multiple rows same `logical_id` → **`AmbiguousLogicalIDError`** (lists row ids); no silent pick.
-- **One IR, one planner, one path:** `workspaces.BuildPlanFromIR` consumes IR only; bundle templates enter via `FromWorkspaceTemplate`.
+## Core Concepts
 
-## 4. What exists today
+- Template IR lives in `internal/templates/ir.go`.
+- Supported ingest formats are YAML, JSON, TOML, and HCL.
+- All decoders emit the same `templates.IR`.
+- `NormalizeIR` canonicalizes target kinds, split aliases, sorted tags/kinds, and defaults.
+- `ValidateTemplateIR` enforces the normalized structure.
+- Canonical JSON is the persisted substrate for imported templates.
+- Raw source is optional metadata, not execution semantics.
 
-- **Package:** `internal/templates/` — `ir.go`, `normalize.go`, `validate.go`, `canonical.go`, `hash.go`, `ingest.go`, `decode.go`, decoders, `resolution.go`, `export_format.go` (YAML/TOML export from IR), `importexport.go`, tests including `resolution_test.go`.
-- **State:** `internal/state/templates.go` — `UpsertImportedTemplate`, `ListTemplates`, `ListTemplatesByLogicalID`, `GetTemplate`.
-- **CLI:** `internal/app/template_cmd.go` + `cmd/blackframe/main.go` branches.
-- **Export:** `json` (canonical), `yaml`, `toml` from **normalized IR** — not original file replay.
+## What Exists Today
 
-## 5. Rules / invariants
+- Decoders: `decoder_yaml.go`, `decoder_json.go`, `decoder_toml.go`, `decoder_hcl.go`.
+- Normalization and validation: `normalize.go`, `validate.go`.
+- Canonical JSON and hashing: `canonical.go`, `hash.go`.
+- Import/export: `importexport.go`, `export_format.go`.
+- Resolution: `resolution.go`.
+- Bundle template conversion: `convert.go`.
+- SQLite template rows: `internal/state/templates.go`, migrations in `internal/state/db.go`.
 
-- **No format-specific execution** in planners or tmux layer — only IR.
-- **Do not** store “the truth” in multiple competing shapes (canonical JSON is primary; `logical_id` is index).
-- **Do not** add a template scripting DSL or arbitrary code execution in templates.
-- **Ambiguity surfaced**, not hidden (duplicate logical ids → error with candidates).
-- **HCL export** not implemented; do not claim it without code.
+Imported template rows include `id` (SQLite row id), `logical_id` (IR id), `name`, source format/path, schema version, canonical JSON, hash, timestamps, import/builtin flags, and optional raw source.
 
-## 6. Common pitfalls
+## Resolution Rules
 
-- Bypassing `ResolveTemplateIR` / `ResolveTemplateReference` and calling `GetTemplate` only by UUID when the product should accept logical ids.
-- Exporting or documenting “perfect round-trip to original HCL/YAML syntax” — export is **normalized**.
-- Adding workspace resolution into template package — workspace tier stays in `internal/workspaces`.
+Template-only resolution precedence:
 
-## 7. Safe extension points
+1. SQLite `templates.id`.
+2. Unique imported `templates.logical_id`.
+3. Bundle template id from `workspaces.yaml`.
 
-- New **ingest format:** new decoder file + `DecodeFile` switch + tests + example under `configs/examples/template-ingest/` if useful.
-- **Export:** additional serialization from IR only, clearly documented as normalized.
-- **Resolution:** tighten errors or add optional flags only with README + tests (avoid magic defaults).
+Workspace open adds one tier before that: persisted `workspaces.id` wins before template resolution. That tier is handled in `internal/workspaces.Service.OpenByName`, not in `internal/templates`.
 
-## 8. Validation / test expectations
+Ambiguous logical ids must fail with candidate row ids. Do not pick one silently.
 
-- `go test ./internal/templates/...` — precedence, ambiguity, YAML fingerprint round-trip, import upsert.
-- After migration changes: `internal/state` tests for schema version / columns.
+## Rules / Invariants
 
-## 9. Related files and packages
+- One IR, one planner, one execution path.
+- Do not add format-specific execution behavior.
+- Do not let HCL/TOML/YAML/JSON semantics leak into workspace planning.
+- Do not treat `logical_id` as a primary key. It may be ambiguous.
+- Do not store runtime state in template files.
+- Do not expand templates into an unbounded DSL.
+- Do not bypass `NormalizeIR` and `ValidateTemplateIR`.
 
-| What | Where |
-|------|--------|
-| IR + decoders + resolution | `internal/templates/*.go` |
-| SQLite `templates` | `internal/state/db.go` (migrations), `internal/state/templates.go` |
-| Bundle → IR | `internal/templates/convert.go`, `pkg/models` workspace templates |
-| Planning consumer | `internal/workspaces/plan.go` (`BuildPlanFromIR`) |
-| Human precedence table | `README.md` (Template section) |
+## Common Pitfalls
 
-**Prerequisite:** [../blackframe-bootstrap/SKILL.md](../blackframe-bootstrap/SKILL.md). For open/resume side effects: [../blackframe-workspaces/SKILL.md](../blackframe-workspaces/SKILL.md).
+- Adding a field to one decoder but not the IR/canonical/export path.
+- Changing canonical JSON without updating tests and considering stored data compatibility.
+- Making export promise byte-for-byte source reproduction. Export is normalized IR output.
+- Resolving bundle templates before imported logical ids.
+- Making raw source the behavior source for planning.
+
+## Safe Extension Points
+
+- Add IR fields only when they are used by planning or display and can be represented across supported formats.
+- Add decoder support by mapping into IR, then reusing normalization/validation.
+- Add export support from IR, not from raw source.
+- Add tests with semantically equivalent fixtures across formats when behavior spans formats.
+
+## Validation / Test Expectations
+
+- Run `go test ./internal/templates ./internal/state ./internal/workspaces`.
+- Include round-trip or equivalence tests for canonical JSON and import/export behavior.
+- Test ambiguous logical id behavior when touching resolution.
+- Test bundle conversion when changing `models.WorkspaceTemplate` compatibility.
+
+## Related Files And Packages
+
+- `internal/templates/*`
+- `internal/state/templates.go`
+- `internal/state/db.go`
+- `internal/workspaces/plan.go`
+- `internal/workspaces/templates_ir_test.go`
+- `internal/app/template_cmd.go`
+- `configs/examples/template-ingest/`
+
