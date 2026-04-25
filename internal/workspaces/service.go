@@ -44,23 +44,28 @@ func (s *Service) OpenByName(ctx context.Context, name, targetTypeS, targetID st
 	}
 	w, e := s.St.GetWorkspace(ctx, name)
 	if e == nil {
+		resLine := fmt.Sprintf("Resolved: persisted workspace id %q (template_id=%q, target=%s/%s).", w.ID, w.TemplateID, w.TargetType, w.TargetID)
 		ok, e0 := s.TC.HasSession(ctx, w.TmuxSession)
 		if e0 != nil {
 			return "", e0
 		}
 		if ok {
 			_ = s.stampAttach(ctx, w)
-			return fmt.Sprintf("Workspace %q is already up as tmux session %q. Attach: tmux attach -t %s (no relaunch)", w.ID, w.TmuxSession, w.TmuxSession), nil
+			return resLine + "\n" + fmt.Sprintf("Workspace %q is already up as tmux session %q. Attach: tmux attach -t %s (no relaunch)", w.ID, w.TmuxSession, w.TmuxSession), nil
 		}
-		return s.reopenExisting(ctx, w)
+		msg, err := s.reopenExisting(ctx, w)
+		if err != nil {
+			return "", err
+		}
+		return resLine + "\n" + msg, nil
 	}
 	if !errors.Is(e, state.ErrNotFound) {
 		return "", e
 	}
-	// not a workspace id — resolve template IR from SQLite or config
-	ir, err := templates.ResolveIR(ctx, s.St, s.Bundle, name)
+	// not a workspace id — resolve template (precedence: DB row id → logical id → bundle); workspace id was checked above
+	ir, res, err := templates.ResolveTemplateIR(ctx, s.St, s.Bundle, name)
 	if err != nil {
-		return "", fmt.Errorf("open: %q is not a known workspace id and not a template: %v", name, err)
+		return "", fmt.Errorf("open: %q is not a known workspace id and not a template: %w", name, err)
 	}
 	tt, err := resolveTypeFlagsIR(ir, targetTypeS, targetID)
 	if err != nil {
@@ -69,7 +74,11 @@ func (s *Service) OpenByName(ctx context.Context, name, targetTypeS, targetID st
 	if targetID == "" {
 		return "", fmt.Errorf("open: --target-id is required (target type: %q)", string(tt))
 	}
-	return s.openNewFromTemplate(ctx, ir, tt, targetID)
+	msg, err := s.openNewFromTemplate(ctx, ir, tt, targetID)
+	if err != nil {
+		return "", err
+	}
+	return res.OperatorLine() + "\n" + msg, nil
 }
 
 func resolveTypeFlagsIR(ir *templates.IR, ttype, tid string) (targets.Kind, error) {
@@ -215,7 +224,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 	if !s.TC.IsAvailable() {
 		return "", fmt.Errorf("tmux: not on PATH")
 	}
-	ir, err := templates.ResolveIR(ctx, s.St, s.Bundle, w.TemplateID)
+	ir, res, err := templates.ResolveTemplateIR(ctx, s.St, s.Bundle, w.TemplateID)
 	if err != nil {
 		return "", err
 	}
@@ -257,7 +266,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 		return "", e
 	}
 	_ = s.St.AddWorkspaceEvent(ctx, w.ID, "reopened", plan.TmuxSession)
-	return fmt.Sprintf("Rebuilt tmux for workspace %q: session %q, %d panes. Attach: tmux attach -t %s", w.ID, w.TmuxSession, len(placed), w.TmuxSession), nil
+	return res.OperatorLine() + "\n" + fmt.Sprintf("Rebuilt tmux for workspace %q: session %q, %d panes. Attach: tmux attach -t %s", w.ID, w.TmuxSession, len(placed), w.TmuxSession), nil
 }
 
 func (s *Service) persistPanes(ctx context.Context, wID, tt, tid string, placed []PlacedPane, when string) error {

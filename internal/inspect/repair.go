@@ -58,7 +58,7 @@ func (e *Engine) TryRebindIfSameShape(ctx context.Context, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	ir, err := templates.ResolveIR(ctx, e.St, e.Bundle, w.TemplateID)
+	ir, _, err := templates.ResolveTemplateIR(ctx, e.St, e.Bundle, w.TemplateID)
 	if err != nil {
 		return "", err
 	}

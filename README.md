@@ -7,7 +7,7 @@
 ## What is implemented (workspace spine)
 
 - Declarative YAML under a config directory: `config.yaml` (incl. `app.state_db`), `hosts.yaml`, `clusters.yaml`, `projects.yaml`, `tools.yaml`, `workspaces.yaml` — see the “Configuration files” section in [SPEC.md](SPEC.md).
-- **Runtime state (SQLite),** in [`internal/state`](internal/state): `workspaces`, `pane_bindings`, `workspace_events`; migrations v1–v2 (v2 adds `last_inspected_at`, `stale_reason`, `reconcile_note` on `workspaces`), unique `(template_id, target_type, target_id)`.
+- **Runtime state (SQLite),** in [`internal/state`](internal/state): `workspaces`, `pane_bindings`, `workspace_events`, `templates`; migrations v1–v4 (v2 adds inspect columns on `workspaces`; v3 adds `templates`; v4 adds indexed **`logical_id`** for operator-facing template lookup).
 - **Workspace services** in [`internal/workspaces`](internal/workspaces): template + target resolution; **launch plan** (session name, windows, panes, rendered `sh -c` commands from tools.yaml); `ApplyPlan` drives tmux via **only** the adapter; **reopen** rebuilds a session when the DB record exists but tmux is empty.
 - **Inspection** in [`internal/inspect`](internal/inspect): correlates SQLite, config, and live [`internal/tmux`](internal/tmux) (windows and panes per session via [`ListLiveSession`](internal/tmux/livesession.go)); classifies **healthy** / **stale** (DB row, tmux session gone) / **drifted** (session exists but pane counts or `pane_id` sets differ) / **orphan** tmux (prefix `session_prefix-…` and no `workspaces.tmux_session` match).
 - **Target resolution** in [`internal/targets`](internal/targets) for `host`, `cluster`, and `project` (from YAML registries).
@@ -22,7 +22,7 @@
   - `repair orphan-sessions --list` / `repair orphan-sessions --remove <exact-tmux-name>` — **remove** only for prefix-managed names **not** bound in SQLite, and only when the name appears in the current `--list` (kills the tmux session)
   - `resume workspace <id>`
 - **Tests** for state, plan/split, naming, targets, and existing config/tmux parsers.
-- **Template ingestion** (YAML, JSON, TOML, HCL) into a single **Template IR** ([`internal/templates`](internal/templates)), **canonical JSON in SQLite** (`templates` table, migration v3), and CLI: `template validate|import|list|show|export`, plus `open workspace` / **`open template`** resolving **DB-first** then `workspaces.yaml`. Planning and tmux apply always go through **[`BuildPlanFromIR`](internal/workspaces/plan.go)** — source file format is not visible to the tmux adapter.
+- **Template ingestion** (YAML, JSON, TOML, HCL) into a single **Template IR** ([`internal/templates`](internal/templates)), **canonical JSON in SQLite** (`templates` table), **`logical_id`** metadata (migration v4), explicit **resolution precedence** (workspace row → DB template row id → unique imported **logical IR id** → bundle `workspaces.yaml`), and CLI: `template validate|import|list|show|export` (JSON/YAML/TOML export from **normalized IR**, not source replay). `open workspace` / **`open template`** print how the name was resolved. Planning uses **[`BuildPlanFromIR`](internal/workspaces/plan.go)** only.
 
 **Session / workspace names**
 
@@ -70,24 +70,50 @@ Standalone files use top-level `id`, `label`, `target_types` or `target_kinds`, 
 
 ### Canonical storage and interchange
 
-Imported rows live in SQLite **`templates`** (see migration v3 in [`internal/state/db.go`](internal/state/db.go)): primary **`id`** (UUID), **`name`** (label), **`source_format`**, optional **`source_path`**, **`schema_version`**, **`canonical_json`** (normalized wire shape with sorted map keys as `k`/`v` arrays), timestamps, **`hash`** (SHA-256 of canonical JSON; **unique** — re-import with identical content updates the same row). Optional **`raw_source`** if you pass **`--store-raw`** on import. Execution loads **`canonical_json`** only.
+Imported rows live in SQLite **`templates`** (migrations v3–v4 in [`internal/state/db.go`](internal/state/db.go)): primary **`id`** (UUID row id), **`logical_id`** (denormalized from the IR’s `id` for lookup — **not** a second execution model), **`name`** (label), **`source_format`**, optional **`source_path`**, **`schema_version`**, **`canonical_json`** (primary substrate; normalized wire JSON with sorted map keys as `k`/`v` arrays), timestamps, **`hash`** (SHA-256 of canonical JSON; **unique** — re-import with identical content updates the same row). Optional **`raw_source`** with **`--store-raw`**. v4 backfills **`logical_id`** from `json_extract(canonical_json, '$.id')` for existing rows.
+
+### Template resolution precedence
+
+When you pass a single string to `open workspace`, `open template`, `template show`, or `template export`, resolution is **explicit** and ordered as follows (implemented in [`internal/templates/resolution.go`](internal/templates/resolution.go); **workspace** tier is handled first in [`internal/workspaces/service.go`](internal/workspaces/service.go) before template resolution):
+
+| Order | What it means | Typical identifier |
+|------:|----------------|----------------------|
+| 1 | Persisted **workspace** row in SQLite (`workspaces.id`) | e.g. `cluster-triage--cluster--homelab` |
+| 2 | **Imported template row** primary key (`templates.id`) | UUID from `template import` |
+| 3 | **Logical template id** — IR field `id` on **imported** rows (`templates.logical_id`) | e.g. `host-debug-equiv` when exactly one import matches |
+| 4 | **Bundle** template id from `workspaces.yaml` | e.g. `cluster-triage` |
+
+- **Tier 1** wins over all template tiers: if a workspace row exists with that id, template lookup is not used for `open`.
+- **Tier 2 vs 3:** if the string equals a `templates.id` UUID, it is treated as a row id even if it accidentally collides with a logical id string (extremely unlikely for UUIDs).
+- **Tier 3:** if **more than one** imported row shares the same `logical_id`, the command **fails** with an error that lists candidate **row ids** — fix data or use a row id.
+- **Tier 3 vs 4:** if both an imported logical id and a bundle template id match the same string, the **imported** row wins (tiers 2–3 before 4).
+
+Successful `open` / `reopen` lines are prefixed with a short **“Resolved: …”** message so operators see which tier matched.
+
+### Ambiguity and collisions
+
+- **Duplicate logical imports:** not auto-resolved; use `template list` and pick a **`templates.id`**.
+- **Same string as workspace id and logical id:** **workspace** wins on `open` (tier 1). Template-only helpers (`template show`) do not read `workspaces`.
+
+### Normalized export
+
+`template export <ref> --format json|yaml|toml` resolves **`ref`** with the same precedence as `template show` (except **workspace** ids are not valid for export — use `template show` / workspace tools for those). Export emits the **current Template IR** in the requested encoding. It is **not** a byte-accurate reproduction of the original ingest file; re-import should yield **equivalent IR** (same fingerprint) for JSON/YAML paths we test.
 
 ### Commands
 
 ```sh
 go run ./cmd/blackframe template validate configs/examples/template-ingest/host-debug-equiv.hcl
 go run ./cmd/blackframe template import configs/examples/template-ingest/host-debug-equiv.toml
-go run ./cmd/blackframe template list
-go run ./cmd/blackframe template show <sqlite-template-id> --json
-go run ./cmd/blackframe template export <sqlite-template-id> --format json
-# Open using the **database row id** returned by import (not necessarily the logical `id` inside the IR):
-go run ./cmd/blackframe open template <sqlite-template-id> --target-type host --target-id pi-k3s-0
-# Equivalent: open workspace resolves DB templates first by that same id string.
+go run ./cmd/blackframe template list   # columns: ROW ID + LOGICAL ID + …
+go run ./cmd/blackframe template show host-debug-equiv --json   # logical id when unambiguous
+go run ./cmd/blackframe template export host-debug-equiv --format yaml
+go run ./cmd/blackframe open template host-debug-equiv --target-type host --target-id pi-k3s-0
+# Same resolution rules: `open workspace host-debug-equiv …`
 ```
 
 ### How this differs from `workspaces.yaml`
 
-`workspaces.yaml` remains the **declarative bundle** loaded with hosts/tools/clusters. Those templates are converted to the **same IR** via [`FromWorkspaceTemplate`](internal/templates/convert.go) before planning. **Imported** templates skip YAML layout in the bundle: they are addressed by their **SQLite `templates.id`** until you export or re-hydrate elsewhere. Both paths call **`BuildPlanFromIR`** and the same tmux apply layer.
+`workspaces.yaml` remains the **declarative bundle** loaded with hosts/tools/clusters. Those templates are converted to the **same IR** via [`FromWorkspaceTemplate`](internal/templates/convert.go) before planning. **Imported** templates live in SQLite and can be addressed by **row id** or, when unambiguous, by **logical IR id**. Bundle templates are tier **4**. All execution uses **`canonical_json`** (imports) or bundle→IR conversion, then **`BuildPlanFromIR`**.
 
 ## Requirements
 
@@ -166,7 +192,8 @@ Pass **`--json`** on supported commands to print **indented JSON** to stdout (de
 | `inspect sessions --json` | [`inspect.SessionsInspectionJSON`](internal/inspect/jsonout.go) — `workspaces[]`, `orphan_sessions`, `summary`, `warnings` |
 | `inspect workspace <id> --json` | [`inspect.WorkspaceInspectJSON`](internal/inspect/jsonout.go) — `workspace` (row), `pane_bindings`, `correlation`, optional `live_tmux` (windows + panes) |
 | `workspace list --json` | [`app.WorkspaceListJSON`](internal/app/workspaces_json.go) — `workspaces[]` with row fields |
-| `template list --json` | JSON array of stored template rows (`id`, `name`, `source_format`, `hash`, …) |
+| `template list --json` | JSON array of stored template rows (`id`, `logical_id`, `name`, `source_format`, `hash`, …) |
+| `template show <ref> --json` | `{ "template": IR, "meta": { "resolution", "db_row_id", … } }` — `ref` follows template precedence (not workspace ids) |
 | `workspace inspect <id> --json` | same as `inspect workspace` |
 | `repair workspace <id> --mark-stale --json` | [`inspect.RepairMarkStaleJSON`](internal/inspect/jsonout.go) |
 | `repair workspace <id> --rebind-if-same-plan --json` | [`inspect.RepairRebindJSON`](internal/inspect/jsonout.go) |

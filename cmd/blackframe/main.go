@@ -131,7 +131,7 @@ func main() {
 			}
 		case "export":
 			if len(rest) < 3 {
-				_, _ = fmt.Fprintln(os.Stderr, "usage: template export <template-id> [--format json]")
+				_, _ = fmt.Fprintln(os.Stderr, "usage: template export <ref> [--format json|yaml|toml]")
 				code = 1
 				break
 			}
@@ -243,7 +243,7 @@ Commands:
   template import <path>   [--format ...] [--store-raw]
   template list             Templates stored in SQLite (imported)
   template show <id>       [--json] normalized IR from DB
-  template export <id>     [--format json]
+  template export <ref>    [--format json|yaml|toml]  (normalized IR export)
   workspace list            List persisted workspaces
   workspace inspect <id>    Detailed inspect (same as: inspect workspace <id>)
   inspect sessions         Correlate all workspaces, pane counts, and orphan tmux
