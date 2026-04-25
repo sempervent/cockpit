@@ -4,6 +4,8 @@
 
 **Design law:** **tmux is the execution and persistence substrate.** Tmux is only executed from [`internal/tmux`](internal/tmux). There is no embedded PTY/terminal rendering for full-screen tools.
 
+**Coding agents:** scoped field manuals live under [`skills/`](skills/) — start from [`AGENT_SKILLS.md`](AGENT_SKILLS.md).
+
 ## What is implemented (workspace spine)
 
 - Declarative YAML under a config directory: `config.yaml` (incl. `app.state_db`), `hosts.yaml`, `clusters.yaml`, `projects.yaml`, `tools.yaml`, `workspaces.yaml` — see the “Configuration files” section in [SPEC.md](SPEC.md).
