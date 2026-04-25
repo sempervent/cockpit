@@ -1,4 +1,4 @@
-// blackframe is the tmux-backed homelab cockpit CLI (phase 1: config + health + tmux; TUI is later).
+// blackframe is the tmux-backed homelab cockpit CLI and Bubble Tea control shell.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 
 	"github.com/joshuagrant/cockpit/internal/app"
 	"github.com/joshuagrant/cockpit/internal/logging"
+	"github.com/joshuagrant/cockpit/internal/ui"
 )
 
 func main() {
@@ -35,6 +36,17 @@ func main() {
 
 	var code int
 	switch {
+	case rest[0] == "tui":
+		if len(rest) > 1 {
+			_, _ = fmt.Fprintln(os.Stderr, "blackframe tui: unexpected arguments", strings.Join(rest[1:], " "))
+			code = 1
+			break
+		}
+		if _, e := ui.NewApp(dir).Run(); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "tui: %v\n", e)
+			logg.Error("tui", "err", e)
+			code = 1
+		}
 	case rest[0] == "doctor":
 		if len(rest) > 1 {
 			_, _ = fmt.Fprintln(os.Stderr, "blackframe doctor: unexpected arguments", strings.Join(rest[1:], " "))
@@ -234,6 +246,7 @@ Usage:
   blackframe [flags] <command> [--json]
 
 Commands:
+  tui                        Launch Bubble Tea cockpit shell
   doctor                     Config + tmux + state + SQLite/tmux consistency (best effort)
   config validate            Load and validate YAML
   tmux inspect              Show tmux version and list sessions
