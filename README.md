@@ -22,6 +22,7 @@
   - `repair orphan-sessions --list` / `repair orphan-sessions --remove <exact-tmux-name>` — **remove** only for prefix-managed names **not** bound in SQLite, and only when the name appears in the current `--list` (kills the tmux session)
   - `resume workspace <id>`
 - **Tests** for state, plan/split, naming, targets, and existing config/tmux parsers.
+- **Template ingestion** (YAML, JSON, TOML, HCL) into a single **Template IR** ([`internal/templates`](internal/templates)), **canonical JSON in SQLite** (`templates` table, migration v3), and CLI: `template validate|import|list|show|export`, plus `open workspace` / **`open template`** resolving **DB-first** then `workspaces.yaml`. Planning and tmux apply always go through **[`BuildPlanFromIR`](internal/workspaces/plan.go)** — source file format is not visible to the tmux adapter.
 
 **Session / workspace names**
 
@@ -43,6 +44,50 @@
 
 - Bubble Tea home/palette, **rich** TUI session inspector, plugins, web UI, hook daemons, or embedded terminal emulation.
 - [Ctrl-a](https://en.wikipedia.org/wiki/Control-a) is intentionally unused as an app prefix; keymap hints in config are not enforced here.
+
+## Template IR and multi-format ingest
+
+**Design law for templates:** many **ingest syntaxes**, one **internal model**, one **canonical stored form**, one **execution path**. Workspace planning must not branch on “was this YAML or HCL?”.
+
+### Template IR
+
+The normalized struct lives in [`internal/templates`](internal/templates) (`IR`, `WindowIR`, `PaneIR`). It carries template identity, label/description, sorted tags, **canonical `target_kinds`** (`host`, `cluster`, `project`), variables, windows, panes (tool, command override, `target_ref` / `target`, **canonical split** `right` / `bottom`, size, `cwd`, `env`), window focus, and optional metadata. [`NormalizeIR`](internal/templates/normalize.go) applies interchange rules (aliases like `down` → `bottom`, `kubernetes` → `cluster`, default split for non-first panes, sorted deduped tags/kinds).
+
+### Supported control file formats
+
+Decoders in the same package read **only** files and emit IR:
+
+| Extension / `--format` | Library |
+|-------------------------|---------|
+| `.yaml` / `.yml` | `gopkg.in/yaml.v3` |
+| `.json` | `encoding/json` |
+| `.toml` | `github.com/pelletier/go-toml/v2` |
+| `.hcl` | `github.com/hashicorp/hcl/v2` + `gohcl` (declarative `window` / `pane` blocks) |
+
+Standalone files use top-level `id`, `label`, `target_types` or `target_kinds`, `windows`, … Optional wrappers `template { ... }` or a single-element `templates: [...]` are accepted for import.
+
+**Examples (ingest only, not a second execution model):** [`configs/examples/template-ingest/`](configs/examples/template-ingest/) — `host-debug-equiv.*` are semantically equivalent across YAML/JSON/TOML/HCL; `cluster-watch.yaml` is an extra YAML/TOML-style sample.
+
+### Canonical storage and interchange
+
+Imported rows live in SQLite **`templates`** (see migration v3 in [`internal/state/db.go`](internal/state/db.go)): primary **`id`** (UUID), **`name`** (label), **`source_format`**, optional **`source_path`**, **`schema_version`**, **`canonical_json`** (normalized wire shape with sorted map keys as `k`/`v` arrays), timestamps, **`hash`** (SHA-256 of canonical JSON; **unique** — re-import with identical content updates the same row). Optional **`raw_source`** if you pass **`--store-raw`** on import. Execution loads **`canonical_json`** only.
+
+### Commands
+
+```sh
+go run ./cmd/blackframe template validate configs/examples/template-ingest/host-debug-equiv.hcl
+go run ./cmd/blackframe template import configs/examples/template-ingest/host-debug-equiv.toml
+go run ./cmd/blackframe template list
+go run ./cmd/blackframe template show <sqlite-template-id> --json
+go run ./cmd/blackframe template export <sqlite-template-id> --format json
+# Open using the **database row id** returned by import (not necessarily the logical `id` inside the IR):
+go run ./cmd/blackframe open template <sqlite-template-id> --target-type host --target-id pi-k3s-0
+# Equivalent: open workspace resolves DB templates first by that same id string.
+```
+
+### How this differs from `workspaces.yaml`
+
+`workspaces.yaml` remains the **declarative bundle** loaded with hosts/tools/clusters. Those templates are converted to the **same IR** via [`FromWorkspaceTemplate`](internal/templates/convert.go) before planning. **Imported** templates skip YAML layout in the bundle: they are addressed by their **SQLite `templates.id`** until you export or re-hydrate elsewhere. Both paths call **`BuildPlanFromIR`** and the same tmux apply layer.
 
 ## Requirements
 
@@ -121,6 +166,7 @@ Pass **`--json`** on supported commands to print **indented JSON** to stdout (de
 | `inspect sessions --json` | [`inspect.SessionsInspectionJSON`](internal/inspect/jsonout.go) — `workspaces[]`, `orphan_sessions`, `summary`, `warnings` |
 | `inspect workspace <id> --json` | [`inspect.WorkspaceInspectJSON`](internal/inspect/jsonout.go) — `workspace` (row), `pane_bindings`, `correlation`, optional `live_tmux` (windows + panes) |
 | `workspace list --json` | [`app.WorkspaceListJSON`](internal/app/workspaces_json.go) — `workspaces[]` with row fields |
+| `template list --json` | JSON array of stored template rows (`id`, `name`, `source_format`, `hash`, …) |
 | `workspace inspect <id> --json` | same as `inspect workspace` |
 | `repair workspace <id> --mark-stale --json` | [`inspect.RepairMarkStaleJSON`](internal/inspect/jsonout.go) |
 | `repair workspace <id> --rebind-if-same-plan --json` | [`inspect.RepairRebindJSON`](internal/inspect/jsonout.go) |

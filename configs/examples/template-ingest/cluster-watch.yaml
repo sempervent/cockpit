@@ -1,0 +1,14 @@
+# Additional ingest example (YAML): cluster-oriented watch panes
+id: cluster-watch
+label: Cluster watch
+description: Simple cluster workspace for ingest demos
+target_types: [cluster]
+tags: [kubernetes]
+windows:
+  - name: ops
+    panes:
+      - tool: shell
+        command: "kubectl get pods -A --watch"
+      - tool: shell
+        command: "exec $SHELL"
+        split: bottom

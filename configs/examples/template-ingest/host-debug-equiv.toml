@@ -1,0 +1,18 @@
+# Ingest example — same Template IR as host-debug-equiv.yaml / .json / .hcl
+id = "host-debug-equiv"
+label = "Host debug (equiv)"
+description = "Minimal host debug layout for format equivalence tests"
+tags = ["debug", "host"]
+target_types = ["host"]
+
+[[windows]]
+name = "main"
+focus = true
+
+[[windows.panes]]
+tool = "ssh"
+target_ref = "primary"
+
+[[windows.panes]]
+tool = "btop"
+split = "right"

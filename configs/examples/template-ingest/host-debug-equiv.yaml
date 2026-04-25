@@ -1,0 +1,14 @@
+# Ingest example: same semantics as host-debug-equiv.json / .toml / .hcl (Template IR interchange).
+id: host-debug-equiv
+label: Host debug (equiv)
+description: Minimal host debug layout for format equivalence tests
+tags: [debug, host]
+target_types: [host]
+windows:
+  - name: main
+    focus: true
+    panes:
+      - tool: ssh
+        target_ref: primary
+      - tool: btop
+        split: right

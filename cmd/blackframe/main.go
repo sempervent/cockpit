@@ -65,6 +65,91 @@ func main() {
 			logg.Error("open workspace", "err", e)
 			code = 1
 		}
+	case rest[0] == "open" && len(rest) > 2 && rest[1] == "template":
+		name := rest[2]
+		extra, tt, tid := app.ParseTargetFlags(rest[3:])
+		if len(extra) > 0 {
+			_, _ = fmt.Fprintln(os.Stderr, "unexpected args after `open template`:", strings.Join(extra, " "))
+			code = 1
+			break
+		}
+		if e := app.RunOpenTemplate(os.Stdout, dir, name, tt, tid); e != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "open: %v\n", e)
+			logg.Error("open template", "err", e)
+			code = 1
+		}
+	case rest[0] == "template" && len(rest) >= 2:
+		switch rest[1] {
+		case "validate":
+			path, format, _, extra := app.ParseTemplateImportFlags(rest[2:])
+			if path == "" || len(extra) > 0 {
+				_, _ = fmt.Fprintln(os.Stderr, "usage: template validate <path> [--format yaml|json|toml|hcl]")
+				code = 1
+				break
+			}
+			if e := app.RunTemplateValidate(os.Stdout, path, format); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "template validate: %v\n", e)
+				code = 1
+			}
+		case "import":
+			path, format, storeRaw, extra := app.ParseTemplateImportFlags(rest[2:])
+			if path == "" || len(extra) > 0 {
+				_, _ = fmt.Fprintln(os.Stderr, "usage: template import <path> [--format yaml|json|toml|hcl] [--store-raw]")
+				code = 1
+				break
+			}
+			if e := app.RunTemplateImport(os.Stdout, dir, path, format, storeRaw); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "template import: %v\n", e)
+				code = 1
+			}
+		case "list":
+			if len(rest) > 2 {
+				_, _ = fmt.Fprintln(os.Stderr, "template list: unexpected arguments")
+				code = 1
+				break
+			}
+			if e := app.RunTemplateList(os.Stdout, dir, asJSON); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "template list: %v\n", e)
+				code = 1
+			}
+		case "show":
+			if len(rest) < 3 {
+				_, _ = fmt.Fprintln(os.Stderr, "usage: template show <template-id> [--json]")
+				code = 1
+				break
+			}
+			id := rest[2]
+			showJSON := asJSON
+			for _, a := range rest[3:] {
+				if a == "--json" {
+					showJSON = true
+				}
+			}
+			if e := app.RunTemplateShow(os.Stdout, dir, id, showJSON); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "template show: %v\n", e)
+				code = 1
+			}
+		case "export":
+			if len(rest) < 3 {
+				_, _ = fmt.Fprintln(os.Stderr, "usage: template export <template-id> [--format json]")
+				code = 1
+				break
+			}
+			id := rest[2]
+			fmtVal, extra := app.ParseExportFormat(rest[3:])
+			if len(extra) > 0 {
+				_, _ = fmt.Fprintln(os.Stderr, "template export: unexpected:", strings.Join(extra, " "))
+				code = 1
+				break
+			}
+			if e := app.RunTemplateExport(os.Stdout, dir, id, fmtVal); e != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "template export: %v\n", e)
+				code = 1
+			}
+		default:
+			_, _ = fmt.Fprintln(os.Stderr, "unknown template subcommand:", rest[1])
+			code = 1
+		}
 	case rest[0] == "workspace" && len(rest) == 2 && rest[1] == "list":
 		if e := app.RunWorkspaceList(os.Stdout, dir, asJSON); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "list: %v\n", e)
@@ -153,6 +238,12 @@ Commands:
   config validate            Load and validate YAML
   tmux inspect              Show tmux version and list sessions
   open workspace <id>       Open template or workspace id [--target-type k] --target-id id
+  open template <id>        Same as open workspace (resolves imported DB template or config template)
+  template validate <path> [--format yaml|json|toml|hcl]
+  template import <path>   [--format ...] [--store-raw]
+  template list             Templates stored in SQLite (imported)
+  template show <id>       [--json] normalized IR from DB
+  template export <id>     [--format json]
   workspace list            List persisted workspaces
   workspace inspect <id>    Detailed inspect (same as: inspect workspace <id>)
   inspect sessions         Correlate all workspaces, pane counts, and orphan tmux
