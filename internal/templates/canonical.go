@@ -1,97 +1,47 @@
 package templates
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
 )
 
-// MarshalCanonicalJSON encodes IR with stable map key ordering for hashing and interchange tests.
-func MarshalCanonicalJSON(ir *IR) ([]byte, error) {
-	if ir == nil {
-		return nil, fmt.Errorf("templates: nil IR")
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(jsonStableWrapper{IR: ir}); err != nil {
-		return nil, err
-	}
-	// Encoder adds trailing newline
-	b := bytes.TrimSpace(buf.Bytes())
-	return b, nil
+// wireIR is the canonical JSON shape stored in SQLite (sorted map keys as []kv).
+type wireIR struct {
+	SchemaVersion int         `json:"schema_version"`
+	ID            string      `json:"id"`
+	Label         string      `json:"label"`
+	Description   string      `json:"description,omitempty"`
+	Tags          []string    `json:"tags,omitempty"`
+	TargetKinds   []string    `json:"target_kinds"`
+	Variables     []wireKV    `json:"variables,omitempty"`
+	Windows       []wireWin   `json:"windows"`
+	Metadata      []wireKV    `json:"metadata,omitempty"`
 }
 
-// UnmarshalCanonicalJSON loads IR from DB or export.
-func UnmarshalCanonicalJSON(data []byte) (*IR, error) {
-	var ir IR
-	if err := json.Unmarshal(data, &ir); err != nil {
-		return nil, fmt.Errorf("templates: canonical json: %w", err)
-	}
-	return &ir, nil
+type wireWin struct {
+	Name  string     `json:"name"`
+	Focus bool       `json:"focus,omitempty"`
+	Panes []wirePane `json:"panes"`
 }
 
-// jsonStableWrapper mirrors IR but emits sorted maps for canonical output.
-type jsonStableWrapper struct {
-	*IR
+type wirePane struct {
+	Tool       string     `json:"tool,omitempty"`
+	Command    string     `json:"command,omitempty"`
+	TargetRef  string     `json:"target_ref,omitempty"`
+	Target     string     `json:"target,omitempty"`
+	Split      string     `json:"split,omitempty"`
+	Size       string     `json:"size,omitempty"`
+	WorkingDir string     `json:"cwd,omitempty"`
+	Env        []wireKV   `json:"env,omitempty"`
 }
 
-func (w jsonStableWrapper) MarshalJSON() ([]byte, error) {
-	if w.IR == nil {
-		return []byte("null"), nil
-	}
-	type pane struct {
-		Tool       string            `json:"tool,omitempty"`
-		Command    string            `json:"command,omitempty"`
-		TargetRef  string            `json:"target_ref,omitempty"`
-		Target     string            `json:"target,omitempty"`
-		Split      string            `json:"split,omitempty"`
-		Size       string            `json:"size,omitempty"`
-		WorkingDir string            `json:"cwd,omitempty"`
-		Env        []kv              `json:"env,omitempty"`
-	}
-	type window struct {
-		Name  string `json:"name"`
-		Focus bool   `json:"focus,omitempty"`
-		Panes []pane `json:"panes"`
-	}
-	out := struct {
-		SchemaVersion int    `json:"schema_version"`
-		ID            string `json:"id"`
-		Label         string `json:"label"`
-		Description   string `json:"description,omitempty"`
-		Tags          []string `json:"tags,omitempty"`
-		TargetKinds   []string `json:"target_kinds"`
-		Variables     []kv     `json:"variables,omitempty"`
-		Windows       []window `json:"windows"`
-		Metadata      []kv     `json:"metadata,omitempty"`
-	}{
-		SchemaVersion: w.SchemaVersion,
-		ID:            w.ID,
-		Label:         w.Label,
-		Description:   w.Description,
-		Tags:          w.Tags,
-		TargetKinds:   w.TargetKinds,
-		Variables:     sortedKV(w.Variables),
-		Metadata:      sortedKV(w.Metadata),
-	}
-	for _, win := range w.Windows {
-		wj := window{Name: win.Name, Focus: win.Focus, Panes: nil}
-		for _, p := range win.Panes {
-			wj.Panes = append(wj.Panes, pane{
-				Tool: p.Tool, Command: p.Command, TargetRef: p.TargetRef, Target: p.Target,
-				Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: sortedKV(p.Env),
-			})
-		}
-		out.Windows = append(out.Windows, wj)
-	}
-	return json.Marshal(out)
+type wireKV struct {
+	K string `json:"k"`
+	V string `json:"v"`
 }
 
-type kv struct{ K, V string }
-
-func sortedKV(m map[string]string) []kv {
+func mapsToWire(m map[string]string) []wireKV {
 	if len(m) == 0 {
 		return nil
 	}
@@ -100,9 +50,88 @@ func sortedKV(m map[string]string) []kv {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	out := make([]kv, 0, len(keys))
+	out := make([]wireKV, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, kv{K: k, V: m[k]})
+		out = append(out, wireKV{K: k, V: m[k]})
 	}
 	return out
+}
+
+func wireToMap(w []wireKV) map[string]string {
+	if len(w) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(w))
+	for _, kv := range w {
+		if kv.K == "" {
+			continue
+		}
+		m[kv.K] = kv.V
+	}
+	return m
+}
+
+func irToWire(ir *IR) wireIR {
+	w := wireIR{
+		SchemaVersion: ir.SchemaVersion,
+		ID:            ir.ID,
+		Label:         ir.Label,
+		Description:   ir.Description,
+		Tags:          ir.Tags,
+		TargetKinds:   ir.TargetKinds,
+		Variables:     mapsToWire(ir.Variables),
+		Metadata:      mapsToWire(ir.Metadata),
+	}
+	for _, win := range ir.Windows {
+		ww := wireWin{Name: win.Name, Focus: win.Focus}
+		for _, p := range win.Panes {
+			ww.Panes = append(ww.Panes, wirePane{
+				Tool: p.Tool, Command: p.Command, TargetRef: p.TargetRef, Target: p.Target,
+				Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: mapsToWire(p.Env),
+			})
+		}
+		w.Windows = append(w.Windows, ww)
+	}
+	return w
+}
+
+func wireToIR(w *wireIR) *IR {
+	ir := &IR{
+		SchemaVersion: w.SchemaVersion,
+		ID:            w.ID,
+		Label:         w.Label,
+		Description:   w.Description,
+		Tags:          append([]string(nil), w.Tags...),
+		TargetKinds:   append([]string(nil), w.TargetKinds...),
+		Variables:     wireToMap(w.Variables),
+		Metadata:      wireToMap(w.Metadata),
+	}
+	for _, win := range w.Windows {
+		wir := WindowIR{Name: win.Name, Focus: win.Focus, Panes: nil}
+		for _, p := range win.Panes {
+			wir.Panes = append(wir.Panes, PaneIR{
+				Tool: p.Tool, Command: p.Command, TargetRef: p.TargetRef, Target: p.Target,
+				Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: wireToMap(p.Env),
+			})
+		}
+		ir.Windows = append(ir.Windows, wir)
+	}
+	return ir
+}
+
+// MarshalCanonicalJSON encodes IR for SQLite and hashing.
+func MarshalCanonicalJSON(ir *IR) ([]byte, error) {
+	if ir == nil {
+		return nil, fmt.Errorf("templates: nil IR")
+	}
+	return json.Marshal(irToWire(ir))
+}
+
+// UnmarshalCanonicalJSON loads IR from persisted canonical JSON.
+func UnmarshalCanonicalJSON(data []byte) (*IR, error) {
+	var w wireIR
+	if err := json.Unmarshal(data, &w); err != nil {
+		return nil, fmt.Errorf("templates: canonical json: %w", err)
+	}
+	return wireToIR(&w), nil
 }

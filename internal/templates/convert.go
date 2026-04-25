@@ -34,6 +34,9 @@ func FromWorkspaceTemplate(t *models.WorkspaceTemplate) (*IR, error) {
 	if err := NormalizeIR(ir); err != nil {
 		return nil, err
 	}
+	if err := ValidateTemplateIR(ir); err != nil {
+		return nil, err
+	}
 	return ir, nil
 }
 
