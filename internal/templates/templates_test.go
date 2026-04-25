@@ -67,12 +67,12 @@ func TestImportAndReloadFromDB(t *testing.T) {
 	}
 	defer st.Close()
 	p := filepath.Join("..", "..", "configs", "examples", "template-ingest", "host-debug-equiv.json")
-	id, hash, sf, err := ImportFile(context.Background(), st, p, "", false)
+	id, hash, sf, lid, err := ImportFile(context.Background(), st, p, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id == "" || hash == "" || sf != FormatJSON {
-		t.Fatalf("bad import: id=%q hash=%q sf=%s", id, hash, sf)
+	if id == "" || hash == "" || sf != FormatJSON || lid != "host-debug-equiv" {
+		t.Fatalf("bad import: id=%q hash=%q sf=%s lid=%q", id, hash, sf, lid)
 	}
 	row, err := st.GetTemplate(context.Background(), id)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestImportAndReloadFromDB(t *testing.T) {
 		t.Fatalf("id: %q", ir.ID)
 	}
 	// second import same file returns same id (hash upsert)
-	id2, _, _, err := ImportFile(context.Background(), st, p, "", false)
+	id2, _, _, _, err := ImportFile(context.Background(), st, p, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,6 @@ package templates
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,18 +12,19 @@ import (
 )
 
 // ImportFile decodes path, canonicalizes, and upserts into SQLite by content hash.
-func ImportFile(ctx context.Context, st *state.Store, path string, formatHint string, storeRaw bool) (id, hash string, src SourceFormat, err error) {
+// Returns stable row id, fingerprint, source format, and logical template id (IR id).
+func ImportFile(ctx context.Context, st *state.Store, path string, formatHint string, storeRaw bool) (id, hash string, src SourceFormat, logicalID string, err error) {
 	ir, sf, err := DecodeFile(path, formatHint)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	cj, err := MarshalCanonicalJSON(ir)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	fp, err := Fingerprint(ir)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	abspath, _ := filepath.Abs(path)
@@ -43,6 +42,7 @@ func ImportFile(ctx context.Context, st *state.Store, path string, formatHint st
 	}
 	row := state.StoredTemplate{
 		ID:            uuid.NewString(),
+		LogicalID:     ir.ID,
 		Name:          ir.Label,
 		SourceFormat:  string(sf),
 		SourcePath:    sp,
@@ -57,28 +57,12 @@ func ImportFile(ctx context.Context, st *state.Store, path string, formatHint st
 	}
 	id, err = st.UpsertImportedTemplate(ctx, row)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
-	return id, fp, sf, nil
+	return id, fp, sf, ir.ID, nil
 }
 
 // ValidateFile decodes and validates without persisting.
 func ValidateFile(path string, formatHint string) (*IR, SourceFormat, error) {
 	return DecodeFile(path, formatHint)
-}
-
-// ExportCanonicalJSON returns JSON bytes for a stored template (optionally indented for humans).
-func ExportCanonicalJSON(ctx context.Context, st *state.Store, id string, indent bool) ([]byte, error) {
-	row, err := st.GetTemplate(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !indent {
-		return []byte(row.CanonicalJSON), nil
-	}
-	var v any
-	if err := json.Unmarshal([]byte(row.CanonicalJSON), &v); err != nil {
-		return nil, fmt.Errorf("templates: export: %w", err)
-	}
-	return json.MarshalIndent(v, "", "  ")
 }
