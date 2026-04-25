@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sort"
 
 	"github.com/joshuagrant/cockpit/internal/health"
 	"github.com/joshuagrant/cockpit/internal/inspect"
@@ -29,6 +30,7 @@ type TUISnapshot struct {
 	Workspaces []state.Workspace
 	Templates  []TUITemplate
 	Sessions   *inspect.SessionsReport
+	Targets    map[string][]TUITargetOption
 }
 
 // TUITemplate is a normalized template row for display and dispatch.
@@ -45,6 +47,15 @@ type TUITemplate struct {
 	Windows     int
 	Panes       int
 	UpdatedAt   string
+}
+
+// TUITargetOption is target registry data shaped for picker display.
+type TUITargetOption struct {
+	Kind   string
+	ID     string
+	Label  string
+	Detail string
+	Tags   []string
 }
 
 // LoadSnapshot gathers the same truthful data exposed by doctor, workspace list, template list, and inspect sessions.
@@ -70,7 +81,7 @@ func (s *TUIService) LoadSnapshot(ctx context.Context) (*TUISnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &TUISnapshot{Doctor: doctor, Workspaces: rows, Templates: tpls, Sessions: sessions}, nil
+	return &TUISnapshot{Doctor: doctor, Workspaces: rows, Templates: tpls, Sessions: sessions, Targets: loadUITargets(b)}, nil
 }
 
 func loadUITemplates(ctx context.Context, st *state.Store, b *models.Bundle) ([]TUITemplate, error) {
@@ -137,6 +148,48 @@ func sourcePath(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+func loadUITargets(b *models.Bundle) map[string][]TUITargetOption {
+	out := map[string][]TUITargetOption{
+		"host":    nil,
+		"cluster": nil,
+		"project": nil,
+	}
+	if b == nil {
+		return out
+	}
+	for _, h := range b.Hosts {
+		out["host"] = append(out["host"], TUITargetOption{
+			Kind: "host", ID: h.ID, Label: firstNonEmpty(h.Label, h.ID), Detail: h.SSH, Tags: append([]string(nil), h.Tags...),
+		})
+	}
+	for _, c := range b.Clusters {
+		out["cluster"] = append(out["cluster"], TUITargetOption{
+			Kind: "cluster", ID: c.ID, Label: firstNonEmpty(c.Label, c.ID), Detail: firstNonEmpty(c.KubeContext, c.DefaultNamespace), Tags: append([]string(nil), c.Tags...),
+		})
+	}
+	for _, p := range b.Projects {
+		out["project"] = append(out["project"], TUITargetOption{
+			Kind: "project", ID: p.ID, Label: firstNonEmpty(p.Label, p.ID), Detail: p.Path, Tags: append([]string(nil), p.Tags...),
+		})
+	}
+	for k := range out {
+		sort.Slice(out[k], func(i, j int) bool {
+			if out[k][i].ID == out[k][j].ID {
+				return out[k][i].Label < out[k][j].Label
+			}
+			return out[k][i].ID < out[k][j].ID
+		})
+	}
+	return out
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // InspectWorkspace returns the existing inspection model for a selected workspace.
