@@ -11,7 +11,8 @@
 - **Workspace services** in [`internal/workspaces`](internal/workspaces): template + target resolution; **launch plan** (session name, windows, panes, rendered `sh -c` commands from tools.yaml); `ApplyPlan` drives tmux via **only** the adapter; **reopen** rebuilds a session when the DB record exists but tmux is empty.
 - **Inspection** in [`internal/inspect`](internal/inspect): correlates SQLite, config, and live [`internal/tmux`](internal/tmux) (windows and panes per session via [`ListLiveSession`](internal/tmux/livesession.go)); classifies **healthy** / **stale** (DB row, tmux session gone) / **drifted** (session exists but pane counts or `pane_id` sets differ) / **orphan** tmux (prefix `session_prefix-…` and no `workspaces.tmux_session` match).
 - **Target resolution** in [`internal/targets`](internal/targets) for `host`, `cluster`, and `project` (from YAML registries).
-- **CLI** (text only; no thick TUI in this pass): `config validate`, `tmux inspect`, **doctor** (includes sqlite↔tmux **consistency** counts), plus:
+- **JSON output** ([`--json`](#json-output-and-scripting)) for doctor, inspect, `workspace list`/`inspect`, and repair subcommands — stable structs in [`internal/health/doctor_data.go`](internal/health/doctor_data.go) and [`internal/inspect/jsonout.go`](internal/inspect/jsonout.go), written via [`internal/app/jsonwriter.go`](internal/app/jsonwriter.go). Success prints **one** JSON value on stdout; failures use **stderr** and a non-zero exit (no JSON error envelope in this phase).
+- **CLI** (text default; no thick TUI in this pass): `config validate`, `tmux inspect`, **doctor** (includes sqlite↔tmux **consistency** counts), plus:
   - `open workspace <template-id | workspace-id> [--target-type T] --target-id ID`
   - `workspace list`, `workspace inspect <id>` (full inspect text; same as `inspect workspace <id>`)
   - `inspect sessions` — all workspaces, pane **DB vs live** summary, **orphan** session names
@@ -109,6 +110,35 @@ go run ./cmd/blackframe resume workspace <workspace-id>
 |------------|------|
 | `BLACKFRAME_CONFIG_DIR` or `-C` / `--config-dir` | Config directory (YAML set) |
 | `BLACKFRAME_LOG` or `LOG` | Log level: debug, info, warn, error |
+
+### JSON output and scripting
+
+Pass **`--json`** on supported commands to print **indented JSON** to stdout (default remains human text). The flag may appear anywhere in the command arguments (e.g. `blackframe doctor --json` or `blackframe --json doctor` after config flags). **Errors** are not wrapped as JSON: they go to **stderr** and the process exits non-zero, leaving stdout clean for successful pipelines.
+
+| Command | JSON shape (package / type) |
+|---------|----------------|
+| `doctor --json` | [`health.DoctorData`](internal/health/doctor_data.go) — `degraded`, `config`, `state_db`, `tmux`, `consistency` ([`CountsJSON`](internal/health/doctor_data.go)), `errors`, `remediate` |
+| `inspect sessions --json` | [`inspect.SessionsInspectionJSON`](internal/inspect/jsonout.go) — `workspaces[]`, `orphan_sessions`, `summary`, `warnings` |
+| `inspect workspace <id> --json` | [`inspect.WorkspaceInspectJSON`](internal/inspect/jsonout.go) — `workspace` (row), `pane_bindings`, `correlation`, optional `live_tmux` (windows + panes) |
+| `workspace list --json` | [`app.WorkspaceListJSON`](internal/app/workspaces_json.go) — `workspaces[]` with row fields |
+| `workspace inspect <id> --json` | same as `inspect workspace` |
+| `repair workspace <id> --mark-stale --json` | [`inspect.RepairMarkStaleJSON`](internal/inspect/jsonout.go) |
+| `repair workspace <id> --rebind-if-same-plan --json` | [`inspect.RepairRebindJSON`](internal/inspect/jsonout.go) |
+| `repair orphan-sessions --list --json` | [`inspect.OrphanListJSON`](internal/inspect/jsonout.go) |
+| `repair orphan-sessions --remove <n> --json` | [`inspect.OrphanRemoveJSON`](internal/inspect/jsonout.go) |
+
+**Examples with [jq](https://jqlang.org/):**
+
+```sh
+# Overall health + consistency counts
+go run ./cmd/blackframe doctor --json | jq '.degraded, .consistency'
+
+# Orphan session names only
+go run ./cmd/blackframe inspect sessions --json | jq -r '.orphan_sessions[]'
+
+# Workspace row from DB
+go run ./cmd/blackframe workspace list --json | jq '.workspaces[0].id'
+```
 
 ## Tests
 

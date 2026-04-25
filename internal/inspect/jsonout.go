@@ -157,10 +157,14 @@ func workspaceToStateJSON(w *state.Workspace) *WorkspaceStateJSON {
 
 func viewToJSON(v WorkspaceView) WorkspaceInJSON {
 	ids := livePaneIDList(v)
+	pj := make([]PaneRowJ, 0, len(v.Rows))
+	for _, r := range v.Rows {
+		pj = append(pj, PaneRowJ{BindingID: r.BindingID, ToolID: r.ToolID, Window: r.Window, PaneInDB: r.PaneInDB, Class: r.Class, StillInTmux: r.StillInTmux})
+	}
 	return WorkspaceInJSON{
 		WorkspaceID: v.WorkspaceID, Class: v.Class, Notes: v.Notes, TemplateID: v.TemplateID, Target: v.Target,
 		TmuxSession: v.TmuxSession, DBStatus: v.DBStatus, HasTmux: v.HasTmux, PaneRowsDB: v.PaneRowsDB, PanesTmux: v.PanesTmux,
-		LivePaneIds: ids, PaneRows: v.Rows,
+		LivePaneIds: ids, Panes: pj,
 	}
 }
 
