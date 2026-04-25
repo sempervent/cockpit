@@ -161,12 +161,16 @@ Keys:
 | `j`, `k` | Move selection |
 | `Enter`, `i` | Inspect selected workspace/session |
 | `r` | Refresh backend reports |
-| `o` | Open/reopen selected workspace, or open selected template after a narrow target prompt |
+| `o` | Open/reopen selected workspace, or open selected template with the target picker |
+| `m` | Manual target id fallback in the template target picker |
+| `b` / `Left` | Back in the template target picker |
 | `a` | Resume selected workspace |
 | `?` | Toggle help |
 | `q` | Close help or quit |
 
-Template open prompts are intentionally narrow. If a template has one target kind, enter the target id. If it supports multiple kinds, enter `kind/id` such as `host/pi-k3s-0`. All open/resume operations route through the existing workspace service; the TUI never constructs tmux commands.
+Template open target selection is intentionally narrow. Single-kind templates show known targets of that kind; multi-kind templates choose kind first, then target. Manual target id entry remains a fallback. All open/resume operations route through the existing workspace service; the TUI never constructs tmux commands.
+
+Known-good first-run template path: validate/import `configs/examples/template-ingest/first-run-host-shell.json`, then open it for the example `gateway` host from `hosts.yaml`. This exercises template import and TUI target selection while only launching a shell pane.
 
 **Workspace / runtime**
 

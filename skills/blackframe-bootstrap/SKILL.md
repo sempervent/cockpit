@@ -35,7 +35,7 @@ Use this when you start any non-trivial task in the repository, when you are uns
 - Consistency inspection and repair: `internal/inspect`.
 - Doctor/health data: `internal/health`.
 
-Current TUI screens are Home, Workspaces, Templates, Sessions, and Help. Current TUI actions are refresh, inspect, workspace open/resume, and template open with a narrow target prompt. There is no command palette, no TUI repair action, no background polling, and no embedded terminal rendering.
+Current TUI screens are Home, Workspaces, Templates, Sessions, and Help. Current TUI actions are refresh, inspect, workspace open/resume, and template open with a narrow target picker backed by known target registries. There is no command palette, no TUI repair action, no background polling, and no embedded terminal rendering.
 
 ## Rules / Invariants
 
@@ -62,6 +62,19 @@ go run ./cmd/blackframe tui
 ```
 
 Use `-C` or `BLACKFRAME_CONFIG_DIR` when testing against a non-default config directory.
+
+## Known-Good First-Run Template Flow
+
+Use this path when validating template import and the TUI target picker without depending on `ssh`, `btop`, `k9s`, or project paths:
+
+```sh
+go run ./cmd/blackframe template validate configs/examples/template-ingest/first-run-host-shell.json
+go run ./cmd/blackframe template import configs/examples/template-ingest/first-run-host-shell.json
+go run ./cmd/blackframe open template first-run-host-shell --target-type host --target-id gateway
+go run ./cmd/blackframe tui
+```
+
+In the TUI: open the Templates tab, select `First-run host shell` or `first-run-host-shell`, press `o`, choose the known `gateway` host target, and confirm. The template opens through the existing workspace service; the UI does not build tmux commands.
 
 ## Common Pitfalls
 
@@ -91,4 +104,3 @@ Use `-C` or `BLACKFRAME_CONFIG_DIR` when testing against a non-default config di
 - Workspace open/resume/planning: `blackframe-workspaces`.
 - Doctor/inspect/repair: `blackframe-inspect-repair`.
 - Bubble Tea shell and UI facade: `blackframe-ui`.
-

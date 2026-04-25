@@ -16,7 +16,7 @@ Use this for changes in `internal/ui`, `internal/app.TUIService`, the `blackfram
 ## Core Concepts
 
 - `blackframe tui` starts the Bubble Tea program from `cmd/blackframe/main.go`.
-- `internal/ui` owns presentation, selection state, key handling, prompts, and rendering.
+- `internal/ui` owns presentation, selection state, key handling, narrow modal flow, and rendering.
 - `internal/app.TUIService` is the facade between the TUI and backend packages.
 - The TUI renders existing truth: doctor data, persisted workspaces, normalized templates, and inspect session reports.
 - Mutating actions dispatch to existing workspace service methods.
@@ -37,7 +37,7 @@ Current actions:
 - Inspect selected workspace/session with `Enter` or `i`.
 - Open/reopen selected workspace with `o`.
 - Resume selected workspace with `a`.
-- Open selected template with `o` after a narrow target prompt.
+- Open selected template with `o` through a narrow target picker. Single-kind templates show known targets of that kind. Multi-kind templates choose kind first, then target. Manual target id entry is a fallback, not the main path.
 
 Current navigation:
 
@@ -46,13 +46,14 @@ Current navigation:
 - `j`/`k` or arrows move list selection.
 - `?` toggles help.
 - `q` closes help or quits.
+- In the target picker: `Enter` confirms, `j`/`k` moves, `b`/left backs up, `m` enters manual target id mode, and `Esc`/`q` cancels.
 
 Explicit deferrals:
 
 - No command palette yet.
 - No repair actions in the TUI yet.
 - No background polling.
-- No broad target picker/browser.
+- No broad target browser/editor.
 - No embedded PTY, terminal rendering, or in-process terminal tools.
 
 ## Rules / Invariants
@@ -64,6 +65,7 @@ Explicit deferrals:
 - No direct SQLite writes from UI.
 - No repair policy in UI.
 - Refresh reads through `TUIService`; actions dispatch through `TUIService`.
+- Target picker options come from `TUIService` shaped target registry data.
 - Manual refresh is the current model; do not add background polling casually.
 
 ## Common Pitfalls
@@ -81,13 +83,13 @@ Explicit deferrals:
 - Add small app facade methods when the UI needs an existing backend action.
 - Add modal prompts only for narrow arguments that existing services already understand.
 - Add deterministic model/update/helper tests in `internal/ui`.
-- Add future target selection by reading target registries through app/service code, not by inventing UI-side target truth.
+- Extend target selection by reading target registries through app/service code, not by inventing UI-side target truth.
 
 ## Validation / Test Expectations
 
 - Run `go test ./internal/ui ./internal/app`.
 - Run `go test ./...` before finishing cross-package UI work.
-- Test key transitions, cursor clamping, prompt parsing, and action dispatch with fake backends.
+- Test key transitions, cursor clamping, picker flow, manual fallback, and action dispatch with fake backends.
 - Manual smoke test when terminal behavior changes: `go run ./cmd/blackframe tui`, switch views, refresh, inspect, open/resume if safe, quit cleanly.
 
 ## Related Files And Packages
@@ -104,4 +106,3 @@ Explicit deferrals:
 - `internal/health`
 - `internal/inspect`
 - `internal/workspaces`
-

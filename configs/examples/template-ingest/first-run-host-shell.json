@@ -1,0 +1,19 @@
+{
+  "id": "first-run-host-shell",
+  "label": "First-run host shell",
+  "description": "Known-good minimal host template for validating template import and TUI target selection.",
+  "tags": ["bootstrap", "host"],
+  "target_types": ["host"],
+  "windows": [
+    {
+      "name": "main",
+      "focus": true,
+      "panes": [
+        {
+          "tool": "shell",
+          "command": "printf 'blackframe target: {{ .Target.ID }} ({{ .Target.SSH }})\\n'; exec ${SHELL:-/bin/bash}"
+        }
+      ]
+    }
+  ]
+}
