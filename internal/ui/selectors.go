@@ -20,6 +20,13 @@ func (m Model) templates() []app.TUITemplate {
 	return m.data.Templates
 }
 
+func (m Model) targets(kind string) []app.TUITargetOption {
+	if m.data == nil || m.data.Targets == nil {
+		return nil
+	}
+	return m.data.Targets[kind]
+}
+
 func (m Model) sessions() *inspect.SessionsReport {
 	if m.data == nil {
 		return nil

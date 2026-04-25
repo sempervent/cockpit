@@ -57,7 +57,21 @@ type inspectResultMsg struct {
 	err  error
 }
 
-type promptState struct {
+type targetPickerStage int
+
+const (
+	pickerKind targetPickerStage = iota
+	pickerTarget
+	pickerManual
+)
+
+type targetPickerState struct {
 	template app.TUITemplate
-	value    string
+	kinds    []string
+
+	stage        targetPickerStage
+	selectedKind string
+	kindCursor   int
+	targetCursor int
+	manual       string
 }

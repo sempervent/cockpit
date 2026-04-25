@@ -85,7 +85,7 @@ func TestOpenWorkspaceDispatchesBackend(t *testing.T) {
 	}
 }
 
-func TestTemplatePromptParsesSingleTargetKind(t *testing.T) {
+func TestTemplatePickerSingleKindSelection(t *testing.T) {
 	fb := &fakeBackend{data: snapshotFixture()}
 	model := NewModel(fb)
 	model.data = snapshotFixture()
@@ -93,11 +93,15 @@ func TestTemplatePromptParsesSingleTargetKind(t *testing.T) {
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
 	model = updated.(Model)
 	if cmd != nil {
-		t.Fatalf("open prompt returned unexpected command")
+		t.Fatalf("open picker returned unexpected command")
 	}
-	for _, r := range "pi-k3s-0" {
-		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-		model = updated.(Model)
+	if model.picker == nil || model.picker.stage != pickerTarget || model.picker.selectedKind != "host" {
+		t.Fatalf("picker = %#v, want host target stage", model.picker)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	model = updated.(Model)
+	if model.picker.targetCursor != 1 {
+		t.Fatalf("target cursor = %d, want 1", model.picker.targetCursor)
 	}
 	_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
@@ -106,6 +110,84 @@ func TestTemplatePromptParsesSingleTargetKind(t *testing.T) {
 	_ = cmd()
 	if fb.openedTplRef != "tpl1" || fb.openedType != "host" || fb.openedID != "pi-k3s-0" {
 		t.Fatalf("open template = %q %q %q", fb.openedTplRef, fb.openedType, fb.openedID)
+	}
+}
+
+func TestTemplatePickerMultiKindThenTarget(t *testing.T) {
+	fb := &fakeBackend{data: snapshotFixture()}
+	model := NewModel(fb)
+	model.data = snapshotFixture()
+	model.view = viewTemplates
+	model.templateCursor = 1
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	model = updated.(Model)
+	if model.picker == nil || model.picker.stage != pickerKind {
+		t.Fatalf("picker = %#v, want kind stage", model.picker)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	model = updated.(Model)
+	if model.picker.kindCursor != 1 {
+		t.Fatalf("kind cursor = %d, want 1", model.picker.kindCursor)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if model.picker.stage != pickerTarget || model.picker.selectedKind != "project" {
+		t.Fatalf("picker = %#v, want project target stage", model.picker)
+	}
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatalf("expected open command")
+	}
+	_ = cmd()
+	if fb.openedType != "project" || fb.openedID != "onnx-grafana" {
+		t.Fatalf("open target = %q/%q", fb.openedType, fb.openedID)
+	}
+}
+
+func TestTemplatePickerManualFallbackAndCancel(t *testing.T) {
+	fb := &fakeBackend{data: snapshotFixture()}
+	model := NewModel(fb)
+	model.data = snapshotFixture()
+	model.view = viewTemplates
+	model.templateCursor = 2
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	model = updated.(Model)
+	if model.picker == nil || model.picker.stage != pickerManual || model.picker.selectedKind != "cluster" {
+		t.Fatalf("picker = %#v, want manual cluster stage", model.picker)
+	}
+	for _, r := range "adhoc" {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		model = updated.(Model)
+	}
+	if model.picker.manual != "adhoc" {
+		t.Fatalf("manual = %q", model.picker.manual)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(Model)
+	if model.picker != nil {
+		t.Fatalf("picker still open after cancel")
+	}
+	if fb.openedTplRef != "" {
+		t.Fatalf("unexpected open: %q", fb.openedTplRef)
+	}
+}
+
+func TestTemplatePickerBackFromTargetToKind(t *testing.T) {
+	model := NewModel(&fakeBackend{data: snapshotFixture()})
+	model.data = snapshotFixture()
+	model.view = viewTemplates
+	model.templateCursor = 1
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if model.picker.stage != pickerTarget {
+		t.Fatalf("stage = %v, want target", model.picker.stage)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	model = updated.(Model)
+	if model.picker == nil || model.picker.stage != pickerKind {
+		t.Fatalf("picker = %#v, want kind stage", model.picker)
 	}
 }
 
@@ -131,6 +213,18 @@ func snapshotFixture() *app.TUISnapshot {
 		},
 		Templates: []app.TUITemplate{
 			{Ref: "tpl1", LogicalID: "tpl1", Name: "Host Debug", Source: "bundle", TargetKinds: []string{"host"}, Windows: 1, Panes: 2},
+			{Ref: "tpl-multi", LogicalID: "tpl-multi", Name: "Multi", Source: "bundle", TargetKinds: []string{"host", "project"}, Windows: 1, Panes: 1},
+			{Ref: "tpl-cluster", LogicalID: "tpl-cluster", Name: "Cluster", Source: "bundle", TargetKinds: []string{"cluster"}, Windows: 1, Panes: 1},
+		},
+		Targets: map[string][]app.TUITargetOption{
+			"host": {
+				{Kind: "host", ID: "gateway", Label: "gateway", Detail: "root@gateway"},
+				{Kind: "host", ID: "pi-k3s-0", Label: "pi-k3s-0", Detail: "sempervent@pi-k3s-0"},
+			},
+			"project": {
+				{Kind: "project", ID: "onnx-grafana", Label: "ONNX Grafana Plugin", Detail: "/apps/onnx-grafana"},
+			},
+			"cluster": nil,
 		},
 		Sessions: &inspect.SessionsReport{
 			SessionPrefix: "blackframe",

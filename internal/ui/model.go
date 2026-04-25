@@ -18,7 +18,7 @@ type Model struct {
 	status  string
 	err     error
 	help    bool
-	prompt  *promptState
+	picker  *targetPickerState
 
 	width  int
 	height int

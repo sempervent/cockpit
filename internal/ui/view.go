@@ -14,8 +14,8 @@ func (m Model) View() string {
 	if m.help {
 		return m.frame(m.helpView())
 	}
-	if m.prompt != nil {
-		return m.frame(m.mainView() + "\n\n" + m.promptView())
+	if m.picker != nil {
+		return m.frame(m.mainView() + "\n\n" + m.targetPickerView())
 	}
 	return m.frame(m.mainView())
 }
@@ -174,6 +174,8 @@ func (m Model) helpView() string {
 		"r            refresh all backend reports",
 		"o            open selected workspace or template through existing services",
 		"a            resume selected workspace through existing services",
+		"m            manual target id fallback in template picker",
+		"b/left       back in template picker",
 		"?            toggle help",
 		"q            close help or quit",
 		"",
@@ -181,16 +183,47 @@ func (m Model) helpView() string {
 	}, "\n")
 }
 
-func (m Model) promptView() string {
-	p := m.prompt
+func (m Model) targetPickerView() string {
+	p := m.picker
 	if p == nil {
 		return ""
 	}
-	label := "target id"
-	if len(p.template.TargetKinds) != 1 {
-		label = "target type/id"
+	var b strings.Builder
+	fmt.Fprintf(&b, "Open template %s\n", p.template.Ref)
+	switch p.stage {
+	case pickerKind:
+		b.WriteString("Choose target kind\n")
+		for i, k := range p.kinds {
+			cursor := "  "
+			if i == p.kindCursor {
+				cursor = "> "
+			}
+			fmt.Fprintf(&b, "%s%s (%d known)\n", cursor, k, len(m.targets(k)))
+		}
+		b.WriteString("\nenter choose  esc cancel")
+	case pickerTarget:
+		targets := m.targets(p.selectedKind)
+		fmt.Fprintf(&b, "Choose %s target\n", p.selectedKind)
+		for i, t := range targets {
+			cursor := "  "
+			if i == p.targetCursor {
+				cursor = "> "
+			}
+			fmt.Fprintf(&b, "%s%-18s %s", cursor, t.ID, t.Label)
+			if t.Detail != "" {
+				fmt.Fprintf(&b, "  %s", t.Detail)
+			}
+			b.WriteRune('\n')
+		}
+		b.WriteString("\nenter open  m manual  b back  esc cancel")
+	case pickerManual:
+		kind := p.selectedKind
+		if kind == "" {
+			kind = "(target kind required by service)"
+		}
+		fmt.Fprintf(&b, "Manual %s target id\n%s\n\nenter open  b back  esc cancel", kind, p.manual)
 	}
-	return borderStyle.Render(fmt.Sprintf("Open template %s\n%s: %s", p.template.Ref, label, p.value))
+	return borderStyle.Render(b.String())
 }
 
 func (m Model) statusBar() string {

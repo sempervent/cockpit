@@ -55,8 +55,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.prompt != nil {
-		return m.handlePromptKey(msg)
+	if m.picker != nil {
+		return m.handlePickerKey(msg)
 	}
 	switch msg.String() {
 	case "q", "ctrl+c":
@@ -98,44 +98,129 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handlePromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	p := m.picker
 	switch msg.String() {
 	case "esc", "q":
-		m.prompt = nil
+		m.picker = nil
 		m.status = "open template cancelled"
 		return m, nil
+	case "b", "left":
+		return m.backPicker()
+	case "m":
+		if p.stage != pickerManual {
+			if p.selectedKind == "" && len(p.kinds) == 1 {
+				p.selectedKind = p.kinds[0]
+			}
+			if p.selectedKind == "" {
+				m.status = "choose a target kind before manual entry"
+				return m, nil
+			}
+			p.stage = pickerManual
+			p.manual = ""
+			m.status = "manual target id for " + p.selectedKind
+		} else {
+			p.manual += "m"
+		}
 	case "enter":
-		p := *m.prompt
-		m.prompt = nil
-		targetType, targetID := parseTemplatePrompt(p.template, p.value)
-		if targetID == "" {
-			m.status = "template open needs a target id"
+		switch p.stage {
+		case pickerKind:
+			if len(p.kinds) == 0 {
+				m.status = "template has no target kinds"
+				return m, nil
+			}
+			p.selectedKind = p.kinds[p.kindCursor]
+			p.targetCursor = 0
+			if len(m.targets(p.selectedKind)) == 0 {
+				p.stage = pickerManual
+				p.manual = ""
+				m.status = "no known " + p.selectedKind + " targets; enter target id"
+			} else {
+				p.stage = pickerTarget
+				m.status = "choose " + p.selectedKind + " target"
+			}
 			return m, nil
+		case pickerTarget:
+			targets := m.targets(p.selectedKind)
+			if len(targets) == 0 {
+				p.stage = pickerManual
+				p.manual = ""
+				m.status = "no known " + p.selectedKind + " targets; enter target id"
+				return m, nil
+			}
+			tgt := targets[p.targetCursor]
+			m.picker = nil
+			m.loading = true
+			return m, m.openTemplateCmd(p.template, p.selectedKind, tgt.ID)
+		case pickerManual:
+			targetID := strings.TrimSpace(p.manual)
+			if targetID == "" {
+				m.status = "template open needs a target id"
+				return m, nil
+			}
+			m.picker = nil
+			m.loading = true
+			return m, m.openTemplateCmd(p.template, p.selectedKind, targetID)
 		}
-		m.loading = true
-		return m, m.openTemplateCmd(p.template, targetType, targetID)
 	case "backspace", "ctrl+h":
-		if len(m.prompt.value) > 0 {
-			m.prompt.value = m.prompt.value[:len(m.prompt.value)-1]
+		if p.stage == pickerManual && len(p.manual) > 0 {
+			p.manual = p.manual[:len(p.manual)-1]
 		}
+	case "j", "down":
+		m.movePicker(1)
+	case "k", "up":
+		m.movePicker(-1)
 	default:
-		if msg.Type == tea.KeyRunes {
-			m.prompt.value += msg.String()
+		if p.stage == pickerManual && msg.Type == tea.KeyRunes {
+			p.manual += msg.String()
 		}
 	}
 	return m, nil
 }
 
-func parseTemplatePrompt(t app.TUITemplate, input string) (targetType, targetID string) {
-	input = strings.TrimSpace(input)
-	if len(t.TargetKinds) == 1 {
-		return t.TargetKinds[0], input
+func (m Model) backPicker() (tea.Model, tea.Cmd) {
+	p := m.picker
+	if p == nil {
+		return m, nil
 	}
-	a, b, ok := strings.Cut(input, "/")
-	if ok {
-		return strings.TrimSpace(a), strings.TrimSpace(b)
+	switch p.stage {
+	case pickerKind:
+		m.picker = nil
+		m.status = "open template cancelled"
+	case pickerTarget:
+		if len(p.kinds) > 1 {
+			p.stage = pickerKind
+			m.status = "choose target kind"
+		} else {
+			m.picker = nil
+			m.status = "open template cancelled"
+		}
+	case pickerManual:
+		if len(m.targets(p.selectedKind)) > 0 {
+			p.stage = pickerTarget
+			m.status = "choose " + p.selectedKind + " target"
+		} else if len(p.kinds) > 1 {
+			p.stage = pickerKind
+			m.status = "choose target kind"
+		} else {
+			m.picker = nil
+			m.status = "open template cancelled"
+		}
 	}
-	return "", input
+	return m, nil
+}
+
+func (m *Model) movePicker(delta int) {
+	p := m.picker
+	if p == nil {
+		return
+	}
+	switch p.stage {
+	case pickerKind:
+		p.kindCursor = clamp(p.kindCursor+delta, len(p.kinds))
+	case pickerTarget:
+		p.targetCursor = clamp(p.targetCursor+delta, len(m.targets(p.selectedKind)))
+	}
 }
 
 func (m *Model) move(delta int) {
@@ -208,14 +293,55 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 			m.status = "open requires a selected template"
 			return m, nil
 		}
-		m.prompt = &promptState{template: t}
-		if len(t.TargetKinds) == 1 {
-			m.status = "target id for " + t.TargetKinds[0]
+		p := newTargetPicker(t, m)
+		m.picker = &p
+		if p.stage == pickerKind {
+			m.status = "choose target kind"
+		} else if p.selectedKind == "" {
+			m.status = "template has no target kinds"
+		} else if p.stage == pickerManual {
+			m.status = "no known " + p.selectedKind + " targets; enter target id"
 		} else {
-			m.status = "target as type/id"
+			m.status = "choose " + p.selectedKind + " target"
 		}
 	}
 	return m, nil
+}
+
+func newTargetPicker(t app.TUITemplate, m Model) targetPickerState {
+	kinds := normalizedKinds(t.TargetKinds)
+	p := targetPickerState{template: t, kinds: kinds}
+	switch len(kinds) {
+	case 0:
+		p.stage = pickerManual
+	case 1:
+		p.selectedKind = kinds[0]
+		if len(m.targets(p.selectedKind)) == 0 {
+			p.stage = pickerManual
+		} else {
+			p.stage = pickerTarget
+		}
+	default:
+		p.stage = pickerKind
+	}
+	return p
+}
+
+func normalizedKinds(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, k := range in {
+		k = strings.TrimSpace(strings.ToLower(k))
+		if k == "" {
+			continue
+		}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, k)
+	}
+	return out
 }
 
 func firstLine(s string) string {
