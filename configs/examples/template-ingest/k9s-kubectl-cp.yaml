@@ -1,13 +1,14 @@
-# Cluster template: k9s in one pane, interactive kubectl cp helper in the other.
-# Pane commands use Go text/template against the resolved cluster target only
-# (.Target.KubeContext, .Cluster.*). Pod/namespace/container/path are prompted in
-# the shell; blackframe does not read k9s selection.
+# Cluster template: k9s, interactive kubectl cp, and a live byte-size watch (local vs pod,
+# optional third column via ssh when rsync env is set).
+#
+# First-class env (set on each pane via `env:` — values support Go text/template; empty
+# renders are omitted so you can export BF__K9S_TARGET / BF__RSYNC_* before `open` and they
+# are not overwritten). See configs/examples/template-ingest/README.md.
 #
 # Validate: go run ./cmd/blackframe template validate configs/examples/template-ingest/k9s-kubectl-cp.yaml
-# Import:  go run ./cmd/blackframe template import configs/examples/template-ingest/k9s-kubectl-cp.yaml
 id: k9s-kubectl-cp
 label: k9s and kubectl cp helper
-description: k9s beside a shell that prompts for namespace/pod/container/remote path/local file and runs kubectl cp into the pod.
+description: k9s plus kubectl cp and a watch pane comparing local vs remote file sizes (optional ssh/rsync host column).
 target_types: [cluster]
 tags: [kubernetes, k9s, kubectl]
 windows:
@@ -15,21 +16,94 @@ windows:
     focus: true
     panes:
       - tool: k9s
-        command: "kubectl config use-context {{ .Target.KubeContext }} && k9s --context {{ .Target.KubeContext }}"
+        env:
+          BF__KUBECONTEXT: "{{ .Target.KubeContext }}"
+          BF__DEFAULT_NAMESPACE: "{{ .Cluster.DefaultNamespace }}"
+          BF__STATE_FILE: "/tmp/blackframe-k9s-cp-{{ .Target.ID }}.state"
+        command: "kubectl config use-context \"${BF__KUBECONTEXT}\" && k9s --context \"${BF__KUBECONTEXT}\""
       - tool: shell
         split: right
-        command: >-
-          kubectl config use-context {{ .Target.KubeContext }} &&
-          DEFNS="{{ .Cluster.DefaultNamespace }}" &&
-          echo "Namespace [${DEFNS}]:" &&
-          read -r NSIN &&
-          NS="${NSIN:-$DEFNS}" &&
-          echo "Pod:" &&
-          read -r POD &&
-          echo "Container (optional, Enter for default):" &&
-          read -r CTR &&
-          echo "Remote path in pod:" &&
-          read -r RPATH &&
-          echo "Local file to copy into pod:" &&
-          read -r LFILE &&
-          kubectl cp "$LFILE" "${NS}/${POD}:${RPATH}" ${CTR:+-c "$CTR"}
+        env:
+          BF__KUBECONTEXT: "{{ .Target.KubeContext }}"
+          BF__DEFAULT_NAMESPACE: "{{ .Cluster.DefaultNamespace }}"
+          BF__STATE_FILE: "/tmp/blackframe-k9s-cp-{{ .Target.ID }}.state"
+        command: |
+          set -eu
+          kubectl config use-context "${BF__KUBECONTEXT}"
+          STATE="${BF__STATE_FILE}"
+          DEFNS="${BF__DEFAULT_NAMESPACE:-}"
+          if [ -z "${BF__K9S_TARGET:-}" ]; then
+            printf 'Namespace [%s]: ' "${DEFNS}"
+            read -r NSIN || exit 1
+            NS="${NSIN:-$DEFNS}"
+            printf 'Pod: '
+            read -r POD || exit 1
+            BF__K9S_TARGET="${NS}/${POD}"
+            export BF__K9S_TARGET
+          else
+            NS="${BF__K9S_TARGET%%/*}"
+            POD="${BF__K9S_TARGET#*/}"
+          fi
+          printf 'Container (optional, Enter for default): '
+          read -r CTR || exit 1
+          printf 'Remote path in pod: '
+          read -r RPATH || exit 1
+          printf 'Local file to copy into pod: '
+          read -r LFILE || exit 1
+          if [ -n "${BF__RSYNC_HOST:-}" ] && [ -z "${BF__RSYNC_REMOTE_PATH:-}" ]; then
+            printf 'BF__RSYNC_REMOTE_PATH on %s (path for wc -c over ssh): ' "${BF__RSYNC_HOST}"
+            read -r BF__RSYNC_REMOTE_PATH || exit 1
+            export BF__RSYNC_REMOTE_PATH
+          fi
+          if [ -n "$CTR" ]; then
+            kubectl cp "$LFILE" "${NS}/${POD}:${RPATH}" -c "$CTR"
+          else
+            kubectl cp "$LFILE" "${NS}/${POD}:${RPATH}"
+          fi
+          printf '%s\n' BF_STATE_V1 >"$STATE"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            "$NS" "$POD" "$CTR" "$LFILE" "$RPATH" "$BF__K9S_TARGET" \
+            "${BF__RSYNC_HOST:-}" "${BF__RSYNC_REMOTE_PATH:-}" >>"$STATE"
+          printf 'Wrote %s — watch pane will pick this up.\n' "$STATE"
+          printf 'BF__K9S_TARGET=%s (export before open to skip ns/pod prompts next time).\n' "$BF__K9S_TARGET"
+          exec ${SHELL:-/bin/sh}
+      - tool: shell
+        split: bottom
+        env:
+          BF__KUBECONTEXT: "{{ .Target.KubeContext }}"
+          BF__DEFAULT_NAMESPACE: "{{ .Cluster.DefaultNamespace }}"
+          BF__STATE_FILE: "/tmp/blackframe-k9s-cp-{{ .Target.ID }}.state"
+        command: |
+          set -eu
+          kubectl config use-context "${BF__KUBECONTEXT}"
+          STATE="${BF__STATE_FILE}"
+          printf 'Waiting for %s (tab-separated state from copy pane)...\n' "$STATE"
+          while [ ! -f "$STATE" ]; do sleep 1; done
+          {
+            read -r _hdr
+            IFS="	" read -r NS POD CTR LFILE RPATH K9T RHOST RRPATH || exit 1
+          } <"$STATE"
+          export NS POD CTR LFILE RPATH
+          bytes_local() { wc -c <"$1" | tr -d ' \t'; }
+          bytes_remote() {
+            if [ -n "$CTR" ]; then
+              kubectl exec -n "$NS" -c "$CTR" "$POD" -- env RP="$RPATH" sh -c 'wc -c <"$RP"' | tr -d ' \t'
+            else
+              kubectl exec -n "$NS" "$POD" -- env RP="$RPATH" sh -c 'wc -c <"$RP"' | tr -d ' \t'
+            fi
+          }
+          bytes_rsync() {
+            if [ -z "${RHOST}" ] || [ -z "${RRPATH}" ]; then
+              printf '%s' "-"
+              return
+            fi
+            ssh -o BatchMode=yes -o ConnectTimeout=3 \
+              "$RHOST" "wc -c <\"$RRPATH\" 2>/dev/null" | tr -d ' \t' || printf '%s' "err"
+          }
+          while :; do
+            LZ="$(bytes_local "$LFILE" 2>/dev/null || printf err)"
+            RZ="$(bytes_remote 2>/dev/null || printf err)"
+            SZ="$(bytes_rsync 2>/dev/null || true)"
+            printf '%s local=%s remote=%s rsync_ssh=%s k9s_target=%s\n' "$(date +%H:%M:%S)" "$LZ" "$RZ" "$SZ" "$K9T"
+            sleep 1
+          done

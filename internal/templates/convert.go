@@ -26,7 +26,7 @@ func FromWorkspaceTemplate(t *models.WorkspaceTemplate) (*IR, error) {
 		for _, p := range w.Panes {
 			wir.Panes = append(wir.Panes, PaneIR{
 				Tool: p.Tool, Command: p.Command, TargetRef: p.TargetRef, Target: p.Target,
-				Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: nil,
+				Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: copyStringMap(p.Env),
 			})
 		}
 		ir.Windows = append(ir.Windows, wir)
@@ -55,6 +55,6 @@ func copyStringMap(m map[string]string) map[string]string {
 func (p PaneIR) ToPaneTemplate() models.PaneTemplate {
 	return models.PaneTemplate{
 		Tool: p.Tool, Command: p.Command, TargetRef: p.TargetRef, Target: p.Target,
-		Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir,
+		Split: p.Split, Size: p.Size, WorkingDir: p.WorkingDir, Env: copyStringMap(p.Env),
 	}
 }

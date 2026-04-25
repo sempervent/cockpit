@@ -52,6 +52,34 @@ func renderCommandText(cmd string, d *targets.Data) (string, error) {
 	return b.String(), nil
 }
 
+// renderPaneEnv expands each env value with [targets.Data] like pane commands. Keys whose rendered
+// value is empty after trimming are dropped so operators can preset BF__* (or other) variables in
+// the parent environment without a template export of "" overriding them.
+func renderPaneEnv(env map[string]string, d *targets.Data) (map[string]string, error) {
+	if len(env) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		rv, err := renderCommandText(v, d)
+		if err != nil {
+			return nil, fmt.Errorf("env %q: %w", k, err)
+		}
+		if strings.TrimSpace(rv) == "" {
+			continue
+		}
+		out[k] = rv
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 // RenderPaneCommand resolves the final shell line for a template pane: pane override, else tool from registry.
 func RenderPaneCommand(b *models.Bundle, pt models.PaneTemplate, d *targets.Data) (string, error) {
 	if strings.TrimSpace(pt.Command) != "" {

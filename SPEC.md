@@ -912,7 +912,7 @@ Pane fields
 * split
 * size
 * cwd
-* env
+* env (string map; values support the same `text/template` + `targets.Data` expansion as `command`; entries that render empty are omitted so preset environment variables are not clobbered)
 * restart_policy
 
 Example template

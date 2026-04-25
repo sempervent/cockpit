@@ -54,7 +54,7 @@
 
 ### Template IR
 
-The normalized struct lives in [`internal/templates`](internal/templates) (`IR`, `WindowIR`, `PaneIR`). It carries template identity, label/description, sorted tags, **canonical `target_kinds`** (`host`, `cluster`, `project`), variables, windows, panes (tool, command override, `target_ref` / `target`, **canonical split** `right` / `bottom`, size, `cwd`, `env`), window focus, and optional metadata. [`NormalizeIR`](internal/templates/normalize.go) applies interchange rules (aliases like `down` → `bottom`, `kubernetes` → `cluster`, default split for non-first panes, sorted deduped tags/kinds).
+The normalized struct lives in [`internal/templates`](internal/templates) (`IR`, `WindowIR`, `PaneIR`). It carries template identity, label/description, sorted tags, **canonical `target_kinds`** (`host`, `cluster`, `project`), variables, windows, panes (tool, command override, `target_ref` / `target`, **canonical split** `right` / `bottom`, size, `cwd`, `env`), window focus, and optional metadata. Pane `env` values are expanded with the same `text/template` + `targets.Data` rules as commands when building the launch plan; keys that render empty are omitted so the process environment can supply defaults (see [`internal/workspaces/render.go`](internal/workspaces/render.go)). [`NormalizeIR`](internal/templates/normalize.go) applies interchange rules (aliases like `down` → `bottom`, `kubernetes` → `cluster`, default split for non-first panes, sorted deduped tags/kinds).
 
 ### Supported control file formats
 
@@ -69,7 +69,7 @@ Decoders in the same package read **only** files and emit IR:
 
 Standalone files use top-level `id`, `label`, `target_types` or `target_kinds`, `windows`, … Optional wrappers `template { ... }` or a single-element `templates: [...]` are accepted for import.
 
-**Examples (ingest only, not a second execution model):** [`configs/examples/template-ingest/`](configs/examples/template-ingest/) — see that directory’s [`README.md`](configs/examples/template-ingest/README.md) for a full file index. Briefly: `host-debug-equiv.*` are semantically equivalent across YAML/JSON/TOML/HCL; `cluster-watch.yaml` is a small cluster sample; `k9s-kubectl-cp.yaml` is a cluster layout (k9s + interactive `kubectl cp`); `first-run-host-shell.json` is the minimal host template for bootstrap import tests.
+**Examples (ingest only, not a second execution model):** [`configs/examples/template-ingest/`](configs/examples/template-ingest/) — see that directory’s [`README.md`](configs/examples/template-ingest/README.md) for a full file index. Briefly: `host-debug-equiv.*` are semantically equivalent across YAML/JSON/TOML/HCL; `cluster-watch.yaml` is a small cluster sample; `k9s-kubectl-cp.yaml` is a cluster layout (k9s + `kubectl cp` + local/remote/rsync-ssh size watch; `BF__*` env documented there); `first-run-host-shell.json` is the minimal host template for bootstrap import tests.
 
 ### Canonical storage and interchange
 

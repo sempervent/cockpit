@@ -1,0 +1,14 @@
+[project]
+name = "blackframe-docs"
+version = "0.1.0"
+description = "Documentation tooling for blackframe."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.6.0",
+    "mkdocs-mermaid2-plugin>=1.2.1",
+    "pymdown-extensions>=10.14",
+]

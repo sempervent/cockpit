@@ -119,9 +119,10 @@ type PaneTemplate struct {
 	Tool      string `yaml:"tool"`
 	Command   string `yaml:"command"`
 	// TargetRef and Target both appear in the spec: prefer target_ref, else target (e.g. "{{ .Cluster }}").
-	TargetRef  string `yaml:"target_ref"`
-	Target     string `yaml:"target"`
-	Split      string `yaml:"split"`
-	Size       string `yaml:"size"`
-	WorkingDir string `yaml:"cwd"`
+	TargetRef  string            `yaml:"target_ref"`
+	Target     string            `yaml:"target"`
+	Split      string            `yaml:"split"`
+	Size       string            `yaml:"size"`
+	WorkingDir string            `yaml:"cwd"`
+	Env        map[string]string `yaml:"env,omitempty"`
 }

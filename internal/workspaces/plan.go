@@ -101,7 +101,11 @@ func BuildPlanFromIR(
 			if err != nil {
 				return nil, fmt.Errorf("template %q window %q pane %d: %w", ir.ID, win.Name, pi, err)
 			}
-			line = applyEnvPrefix(p.Env, line)
+			envRendered, err := renderPaneEnv(p.Env, d)
+			if err != nil {
+				return nil, fmt.Errorf("template %q window %q pane %d: %w", ir.ID, win.Name, pi, err)
+			}
+			line = applyEnvPrefix(envRendered, line)
 			if strings.TrimSpace(line) == "" {
 				return nil, fmt.Errorf("template %q window %q pane %d: empty resolved command (tool %q)", ir.ID, win.Name, pi, p.Tool)
 			}
