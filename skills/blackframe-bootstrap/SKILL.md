@@ -1,74 +1,94 @@
-# blackframe-bootstrap
+---
+name: blackframe-bootstrap
+description: Start here for blackframe contributor work. Use for understanding the tmux-backed architecture, current implemented CLI/TUI surface, local bootstrap commands, package boundaries, and which focused blackframe skill to read next.
+---
 
-## 1. Purpose
+# Blackframe Bootstrap
 
-Orient a coding agent to **blackframe** (binary name; repo folder may be `cockpit`): what it is, where logic must live, how to run it locally, and **which focused skill to open next** so you do not cross-wire layers.
+## Purpose
 
-## 2. When to use this skill
+This is the entry skill for coding agents working in `blackframe`. It gives the current architecture, implemented surface, and routing to the more focused skills.
 
-- First touch on the repo, or any task where package boundaries are unclear.
-- Before adding CLI, state, templates, workspaces, inspect, or UI.
-- When you are about to `exec.Command("tmux", ...)` outside `internal/tmux` — stop and read this + **blackframe-workspaces**.
+## When To Use
 
-## 3. Core concepts
+Use this when you start any non-trivial task in the repository, when you are unsure where logic belongs, or when a change crosses package boundaries.
 
-- **blackframe** = tmux-backed homelab **workspace orchestrator**: YAML/config + SQLite + **tmux** to run real CLIs (`k9s`, `ssh`, shells, etc.) in panes.
-- **Design law:** **tmux is the execution substrate.** The Go binary is a control plane, not a terminal emulator for nested full-screen TUIs.
-- **Layers (intent from AGENTS.md):** config loads → state persists → workspaces plan/apply → **only** `internal/tmux` talks to tmux → optional Bubble Tea UI stays thin over app/services.
+## Core Concepts
 
-## 4. What exists today
+- `blackframe` is a tmux-backed Go TUI homelab cockpit.
+- The Bubble Tea app is an outer control shell. Real terminal tools run in tmux.
+- Runtime state is SQLite. Declarative config is loaded from YAML files under a config directory.
+- The app models workspaces, templates, targets, tmux bindings, inspection, and repair explicitly.
 
-- **Entry:** `cmd/blackframe/main.go` — CLI router (no monolithic Cobra tree; explicit `switch`).
-- **Config:** `internal/config` + `pkg/models` — directory of YAML (`config.yaml`, `hosts.yaml`, `clusters.yaml`, `projects.yaml`, `tools.yaml`, `workspaces.yaml`).
-- **State:** `internal/state` — SQLite migrations v1–v4; `workspaces`, `pane_bindings`, `workspace_events`, **`templates`** (imported template IR + `logical_id`).
-- **Templates:** `internal/templates` — Template IR, decoders (YAML/JSON/TOML/HCL), resolution, import/export.
-- **Execution:** `internal/workspaces` — `Service`, `BuildPlanFromIR`, `ApplyPlan` → `internal/tmux.Client`.
-- **Targets:** `internal/targets` — resolve host/cluster/project from bundle for command rendering.
-- **Inspect / health:** `internal/inspect`, `internal/health` — correlate DB + live tmux; `doctor` CLI.
-- **App glue:** `internal/app` — `OpenStateFromConfigDir`, workspace/template/repair commands, JSON writers.
-- **UI (early):** `internal/ui` — Bubble Tea shell over `app.TUISnapshot` / inspect views; **not** the primary product surface yet.
-- **`internal/actions`:** listed in AGENTS.md; **not present** in repo yet — do not invent it without an explicit task.
+## What Exists Today
 
-**Useful CLI today:** `config validate`, `doctor`, `tmux inspect`, `open workspace|template …`, `workspace list|inspect`, `resume workspace`, `inspect sessions|workspace`, `repair workspace|orphan-sessions`, `template validate|import|list|show|export`.
+- CLI entrypoint: `cmd/blackframe/main.go`.
+- TUI entrypoint: `blackframe tui`.
+- TUI implementation: `internal/ui`.
+- UI facade: `internal/app.TUIService`.
+- Config loading/validation: `internal/config`.
+- Runtime state: `internal/state`.
+- Template IR/import/export/resolution: `internal/templates`.
+- Workspace planning/open/resume: `internal/workspaces`.
+- Target lookup: `internal/targets`.
+- tmux adapter: `internal/tmux`.
+- Consistency inspection and repair: `internal/inspect`.
+- Doctor/health data: `internal/health`.
 
-Default config dir: `configs/examples` or `BLACKFRAME_CONFIG_DIR` / `-C`.
+Current TUI screens are Home, Workspaces, Templates, Sessions, and Help. Current TUI actions are refresh, inspect, workspace open/resume, and template open with a narrow target prompt. There is no command palette, no TUI repair action, no background polling, and no embedded terminal rendering.
 
-## 5. Rules / invariants
+## Rules / Invariants
 
-- **No tmux** outside `internal/tmux` (no scattered `exec.Command("tmux", …)`).
-- **No terminal emulation** (no embedding arbitrary PTY TUIs in-process for this phase).
-- **One Template IR → one planner → one apply path** (`BuildPlanFromIR` + `ApplyPlan`); see **blackframe-templates**.
-- **UI thin:** Bubble Tea models fetch/render; orchestration stays in workspaces/state/app — see **blackframe-ui**.
-- **Truth over cosmetics** for inspect/repair — see **blackframe-inspect-repair**.
+- tmux is the execution substrate.
+- Do not build terminal emulation or embedded PTY views.
+- Do not call `exec.Command("tmux", ...)` outside `internal/tmux`.
+- Keep UI thin: presentation and dispatch only.
+- Keep workspace planning and execution in `internal/workspaces`.
+- Keep template parsing/normalization/resolution in `internal/templates`.
+- Keep repair decisions in `internal/inspect`.
+- Surface ambiguity. Do not hide it behind guessed behavior.
 
-## 6. Common pitfalls
+## Bootstrap Commands
 
-- Planning or splitting from raw YAML decode structs in the UI or CLI — use **Template IR** and `workspaces.BuildPlanFromIR`.
-- “Quick fix” tmux in `internal/app` or `internal/ui` — forbidden; use `tmux.Client`.
-- Treating README/SPEC wishlists as implemented features — verify in code (`go test ./...`, grep packages).
+From the repo root:
 
-## 7. Safe extension points
+```sh
+go test ./...
+go run ./cmd/blackframe config validate
+go run ./cmd/blackframe doctor
+go run ./cmd/blackframe workspace list
+go run ./cmd/blackframe inspect sessions
+go run ./cmd/blackframe tui
+```
 
-- New **CLI subcommands** in `cmd/blackframe` + thin handlers in `internal/app`.
-- New **config files** / fields with validation in `internal/config` + `pkg/models`.
-- New **migrations** in `internal/state/db.go` with small, explicit SQL.
-- New **template ingest** format: decoder in `internal/templates`, tests, no planner forks.
+Use `-C` or `BLACKFRAME_CONFIG_DIR` when testing against a non-default config directory.
 
-## 8. Validation / test expectations
+## Common Pitfalls
 
-After non-trivial changes: `go test ./...` and `go vet ./...`. Template/workspace changes should add or extend tests under `internal/templates`, `internal/workspaces`, `internal/state`, or `internal/inspect` as appropriate.
+- Putting tmux command construction in UI, app command handlers, or workspace code instead of the tmux adapter.
+- Reimplementing template resolution in a CLI or UI path.
+- Treating raw imported template source as executable semantics.
+- Making `resume` recreate sessions. It currently does not.
+- Adding UI state that becomes the source of truth instead of SQLite/config/tmux inspection.
 
-## 9. Related files and packages
+## Safe Extension Points
 
-| Area | Path |
-|------|------|
-| Agent constitution | `AGENTS.md` |
-| Product spec | `SPEC.md` |
-| Operator README | `README.md` |
-| Skill router | `AGENT_SKILLS.md` (repo root) |
-| Templates skill | `skills/blackframe-templates/SKILL.md` |
-| Workspaces skill | `skills/blackframe-workspaces/SKILL.md` |
-| Inspect/repair skill | `skills/blackframe-inspect-repair/SKILL.md` |
-| UI skill | `skills/blackframe-ui/SKILL.md` |
+- Add app-layer facades in `internal/app` when UI or CLI needs a clean service boundary.
+- Add package tests near the package whose behavior changes.
+- Add CLI cases in `cmd/blackframe/main.go` only after the package behavior exists.
+- Add documentation only for behavior that is implemented.
 
-**Choose next skill:** template import/export / IR / CLI `template *` → **blackframe-templates**. Open/resume/plan/tmux layout → **blackframe-workspaces**. Doctor/inspect/repair/stale/drift → **blackframe-inspect-repair**. Bubble Tea / cockpit views → **blackframe-ui**.
+## Validation / Test Expectations
+
+- Run `go test ./...` for most changes.
+- For config/template changes, include focused tests in `internal/config` or `internal/templates`.
+- For tmux parsing or inspect changes, test parser/evaluator logic without requiring a fragile live tmux unless the change is explicitly integration-level.
+- For TUI changes, prefer deterministic model/update/helper tests over terminal snapshots.
+
+## Related Skills
+
+- Template import/export or resolution: `blackframe-templates`.
+- Workspace open/resume/planning: `blackframe-workspaces`.
+- Doctor/inspect/repair: `blackframe-inspect-repair`.
+- Bubble Tea shell and UI facade: `blackframe-ui`.
+

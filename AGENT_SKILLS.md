@@ -1,24 +1,23 @@
-# Agent skills (blackframe)
+# Agent Skills
 
-Short router for **coding agents**. Full product rules: [`AGENTS.md`](AGENTS.md), [`SPEC.md`](SPEC.md). **Design law:** tmux is the execution substrate; tmux only in [`internal/tmux`](internal/tmux).
+This repository has focused skill documents for coding agents. Read `AGENTS.md` and `SPEC.md` first when the task is broad, then use the smallest skill set that matches the files you will touch.
 
-## Skills
+## Routing
 
-| Skill | Path | Use when |
-|--------|------|----------|
-| **Bootstrap** | [skills/blackframe-bootstrap/SKILL.md](skills/blackframe-bootstrap/SKILL.md) | First read, package map, CLI overview, what not to do |
-| **Templates** | [skills/blackframe-templates/SKILL.md](skills/blackframe-templates/SKILL.md) | `internal/templates`, template IR, import/export, `template` CLI, resolution precedence |
-| **Workspaces** | [skills/blackframe-workspaces/SKILL.md](skills/blackframe-workspaces/SKILL.md) | `internal/workspaces`, `open`/`resume`, planning, tmux apply, targets, relevant `internal/state` |
-| **Inspect / repair** | [skills/blackframe-inspect-repair/SKILL.md](skills/blackframe-inspect-repair/SKILL.md) | `internal/inspect`, `internal/health`, doctor, stale/drift/orphan, repair CLI |
-| **UI** | [skills/blackframe-ui/SKILL.md](skills/blackframe-ui/SKILL.md) | `internal/ui`, Bubble Tea, thin shell over services |
+- `skills/blackframe-bootstrap/SKILL.md`: start here for repo architecture, local bootstrap, current CLI/TUI surface, and package boundaries.
+- `skills/blackframe-templates/SKILL.md`: use for `internal/templates`, template import/export/validation, canonical JSON, logical ids, and template CLI behavior.
+- `skills/blackframe-workspaces/SKILL.md`: use for `internal/workspaces`, workspace state, target resolution, planning, open/reopen/resume, and execution flows.
+- `skills/blackframe-inspect-repair/SKILL.md`: use for `internal/inspect`, `internal/health`, doctor/inspect/repair CLI, consistency classes, and safe repair behavior.
+- `skills/blackframe-ui/SKILL.md`: use for `internal/ui` and TUI-facing `internal/app.TUIService` wiring.
 
-## Reading order (examples)
+## Common Reading Orders
 
-- **Template import/export, logical id, canonical JSON** → bootstrap → **templates**
-- **Open workspace, resume, layout, tmux session naming** → bootstrap → **workspaces**
-- **Doctor, inspect workspace/sessions, repair, consistency** → bootstrap → **inspect-repair**
-- **TUI / cockpit / keymaps / snapshots** → bootstrap → **ui** (and **workspaces** if you touch open/plan)
+- Template import/export: bootstrap + templates.
+- Open/resume execution: bootstrap + workspaces.
+- Doctor, inspect, or repair: bootstrap + inspect-repair.
+- Bubble Tea cockpit work: bootstrap + ui.
+- TUI action that opens workspaces/templates: bootstrap + ui + workspaces.
+- TUI display of inspection data: bootstrap + ui + inspect-repair.
 
-## Note
+Do not read every skill by default. Keep context focused and follow the package boundary owned by the skill you selected.
 
-There is **no** separate `blackframe-tmux` skill yet: adapter surface lives under **workspaces** + constraints in **ui**. Split it out only if `internal/tmux` grows large standalone workflows.
