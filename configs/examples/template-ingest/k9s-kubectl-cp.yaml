@@ -1,0 +1,35 @@
+# Cluster template: k9s in one pane, interactive kubectl cp helper in the other.
+# Pane commands use Go text/template against the resolved cluster target only
+# (.Target.KubeContext, .Cluster.*). Pod/namespace/container/path are prompted in
+# the shell; blackframe does not read k9s selection.
+#
+# Validate: go run ./cmd/blackframe template validate configs/examples/template-ingest/k9s-kubectl-cp.yaml
+# Import:  go run ./cmd/blackframe template import configs/examples/template-ingest/k9s-kubectl-cp.yaml
+id: k9s-kubectl-cp
+label: k9s and kubectl cp helper
+description: k9s beside a shell that prompts for namespace/pod/container/remote path/local file and runs kubectl cp into the pod.
+target_types: [cluster]
+tags: [kubernetes, k9s, kubectl]
+windows:
+  - name: triage
+    focus: true
+    panes:
+      - tool: k9s
+        command: "kubectl config use-context {{ .Target.KubeContext }} && k9s --context {{ .Target.KubeContext }}"
+      - tool: shell
+        split: right
+        command: >-
+          kubectl config use-context {{ .Target.KubeContext }} &&
+          DEFNS="{{ .Cluster.DefaultNamespace }}" &&
+          echo "Namespace [${DEFNS}]:" &&
+          read -r NSIN &&
+          NS="${NSIN:-$DEFNS}" &&
+          echo "Pod:" &&
+          read -r POD &&
+          echo "Container (optional, Enter for default):" &&
+          read -r CTR &&
+          echo "Remote path in pod:" &&
+          read -r RPATH &&
+          echo "Local file to copy into pod:" &&
+          read -r LFILE &&
+          kubectl cp "$LFILE" "${NS}/${POD}:${RPATH}" ${CTR:+-c "$CTR"}

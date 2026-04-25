@@ -917,6 +917,8 @@ Pane fields
 
 Example template
 
+Standalone ingest fixtures (validate/import without editing `workspaces.yaml`) and a per-file catalog live under `configs/examples/template-ingest/`; see `configs/examples/template-ingest/README.md`.
+
 templates:
   - id: host-debug
     label: Host Debug

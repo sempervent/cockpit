@@ -87,5 +87,5 @@ Ambiguous logical ids must fail with candidate row ids. Do not pick one silently
 - `internal/workspaces/plan.go`
 - `internal/workspaces/templates_ir_test.go`
 - `internal/app/template_cmd.go`
-- `configs/examples/template-ingest/`
+- `configs/examples/template-ingest/` (catalog: `configs/examples/template-ingest/README.md`)
 

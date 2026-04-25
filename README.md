@@ -69,7 +69,7 @@ Decoders in the same package read **only** files and emit IR:
 
 Standalone files use top-level `id`, `label`, `target_types` or `target_kinds`, `windows`, … Optional wrappers `template { ... }` or a single-element `templates: [...]` are accepted for import.
 
-**Examples (ingest only, not a second execution model):** [`configs/examples/template-ingest/`](configs/examples/template-ingest/) — `host-debug-equiv.*` are semantically equivalent across YAML/JSON/TOML/HCL; `cluster-watch.yaml` is an extra YAML/TOML-style sample.
+**Examples (ingest only, not a second execution model):** [`configs/examples/template-ingest/`](configs/examples/template-ingest/) — see that directory’s [`README.md`](configs/examples/template-ingest/README.md) for a full file index. Briefly: `host-debug-equiv.*` are semantically equivalent across YAML/JSON/TOML/HCL; `cluster-watch.yaml` is a small cluster sample; `k9s-kubectl-cp.yaml` is a cluster layout (k9s + interactive `kubectl cp`); `first-run-host-shell.json` is the minimal host template for bootstrap import tests.
 
 ### Canonical storage and interchange
 
@@ -106,6 +106,7 @@ Successful `open` / `reopen` lines are prefixed with a short **“Resolved: …�
 
 ```sh
 go run ./cmd/blackframe template validate configs/examples/template-ingest/host-debug-equiv.hcl
+go run ./cmd/blackframe template validate configs/examples/template-ingest/k9s-kubectl-cp.yaml
 go run ./cmd/blackframe template import configs/examples/template-ingest/host-debug-equiv.toml
 go run ./cmd/blackframe template list   # columns: ROW ID + LOGICAL ID + …
 go run ./cmd/blackframe template show host-debug-equiv --json   # logical id when unambiguous
