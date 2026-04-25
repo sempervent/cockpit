@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestMigrationV3TemplatesTable(t *testing.T) {
+func TestMigrationTemplatesTableAndLogicalIDColumn(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "tpl.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -16,12 +16,12 @@ func TestMigrationV3TemplatesTable(t *testing.T) {
 	if err := st.DB().QueryRow(`SELECT ifnull( (SELECT MAX(version) FROM _schema), 0)`).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	if v < 3 {
-		t.Fatalf("expected migration >= 3 for templates table, got %d", v)
+	if v < 4 {
+		t.Fatalf("expected migration >= 4 (templates.logical_id), got %d", v)
 	}
 	var n int
-	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='templates'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("templates table missing: n=%d err=%v", n, err)
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM pragma_table_info('templates') WHERE name='logical_id'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("logical_id column missing: n=%d err=%v", n, err)
 	}
 	rows, err := st.ListTemplates(context.Background())
 	if err != nil {

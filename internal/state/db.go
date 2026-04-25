@@ -193,6 +193,12 @@ CREATE TABLE IF NOT EXISTS templates (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_templates_hash ON templates(hash);
 CREATE INDEX IF NOT EXISTS idx_templates_name ON templates(name);
 `,
+	4: `
+ALTER TABLE templates ADD COLUMN logical_id TEXT NOT NULL DEFAULT '';
+UPDATE templates SET logical_id = COALESCE(NULLIF(TRIM(CAST(json_extract(canonical_json, '$.id') AS TEXT)), ''), '')
+  WHERE canonical_json != '' AND json_valid(canonical_json);
+CREATE INDEX IF NOT EXISTS idx_templates_logical_id ON templates(logical_id);
+`,
 }
 
 // now is injectable in tests

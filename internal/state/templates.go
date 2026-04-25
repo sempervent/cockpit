@@ -10,6 +10,7 @@ import (
 // StoredTemplate is a persisted normalized template row.
 type StoredTemplate struct {
 	ID             string
+	LogicalID      string
 	Name           string
 	SourceFormat   string
 	SourcePath     *string
@@ -40,16 +41,19 @@ func (s *Store) UpsertImportedTemplate(ctx context.Context, row StoredTemplate) 
 	if row.Hash == "" || row.CanonicalJSON == "" {
 		return "", fmt.Errorf("state: template hash and canonical_json are required")
 	}
+	if row.LogicalID == "" {
+		return "", fmt.Errorf("state: logical_id is required for template rows")
+	}
 	existing, err := s.GetTemplateByHash(ctx, row.Hash)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return "", err
 	}
 	if err == nil {
 		_, e := s.db.ExecContext(ctx, `
-UPDATE templates SET name=?, source_format=?, source_path=?, schema_version=?, canonical_json=?,
+UPDATE templates SET name=?, logical_id=?, source_format=?, source_path=?, schema_version=?, canonical_json=?,
   updated_at=?, is_imported=1, raw_source=COALESCE(?, raw_source)
 WHERE id=?`,
-			row.Name, row.SourceFormat, nullStr(row.SourcePath), row.SchemaVersion, row.CanonicalJSON,
+			row.Name, row.LogicalID, row.SourceFormat, nullStr(row.SourcePath), row.SchemaVersion, row.CanonicalJSON,
 			row.UpdatedAt, nullStr(row.RawSource), existing)
 		if e != nil {
 			return "", fmt.Errorf("state: update template: %w", e)
@@ -57,9 +61,9 @@ WHERE id=?`,
 		return existing, nil
 	}
 	_, e := s.db.ExecContext(ctx, `
-INSERT INTO templates (id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		row.ID, row.Name, row.SourceFormat, nullStr(row.SourcePath), row.SchemaVersion, row.CanonicalJSON,
+INSERT INTO templates (id, logical_id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		row.ID, row.LogicalID, row.Name, row.SourceFormat, nullStr(row.SourcePath), row.SchemaVersion, row.CanonicalJSON,
 		row.CreatedAt, row.UpdatedAt, row.Hash, boolInt(row.IsBuiltin), boolInt(row.IsImported), nullStr(row.RawSource))
 	if e != nil {
 		return "", fmt.Errorf("state: insert template: %w", e)
@@ -77,18 +81,37 @@ func boolInt(b bool) int {
 // ListTemplates returns all template rows (builtin + imported).
 func (s *Store) ListTemplates(ctx context.Context) ([]StoredTemplate, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source
-FROM templates ORDER BY name`)
+SELECT id, logical_id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source
+FROM templates ORDER BY logical_id, name`)
 	if err != nil {
 		return nil, fmt.Errorf("state: list templates: %w", err)
 	}
 	defer rows.Close()
+	return scanTemplateRows(rows)
+}
+
+// ListTemplatesByLogicalID returns all rows whose logical_id equals the argument (may be 0, 1, or many).
+func (s *Store) ListTemplatesByLogicalID(ctx context.Context, logicalID string) ([]StoredTemplate, error) {
+	if logicalID == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, logical_id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source
+FROM templates WHERE logical_id = ? ORDER BY updated_at DESC`, logicalID)
+	if err != nil {
+		return nil, fmt.Errorf("state: list templates by logical_id: %w", err)
+	}
+	defer rows.Close()
+	return scanTemplateRows(rows)
+}
+
+func scanTemplateRows(rows *sql.Rows) ([]StoredTemplate, error) {
 	var out []StoredTemplate
 	for rows.Next() {
 		var r StoredTemplate
 		var sp, rs sql.NullString
 		var ib, ii int
-		if err := rows.Scan(&r.ID, &r.Name, &r.SourceFormat, &sp, &r.SchemaVersion, &r.CanonicalJSON, &r.CreatedAt, &r.UpdatedAt, &r.Hash, &ib, &ii, &rs); err != nil {
+		if err := rows.Scan(&r.ID, &r.LogicalID, &r.Name, &r.SourceFormat, &sp, &r.SchemaVersion, &r.CanonicalJSON, &r.CreatedAt, &r.UpdatedAt, &r.Hash, &ib, &ii, &rs); err != nil {
 			return nil, err
 		}
 		r.SourcePath = scanNullStr(sp)
@@ -103,12 +126,12 @@ FROM templates ORDER BY name`)
 // GetTemplate returns one row by primary id.
 func (s *Store) GetTemplate(ctx context.Context, id string) (StoredTemplate, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source
+SELECT id, logical_id, name, source_format, source_path, schema_version, canonical_json, created_at, updated_at, hash, is_builtin, is_imported, raw_source
 FROM templates WHERE id = ?`, id)
 	var r StoredTemplate
 	var sp, rs sql.NullString
 	var ib, ii int
-	if err := row.Scan(&r.ID, &r.Name, &r.SourceFormat, &sp, &r.SchemaVersion, &r.CanonicalJSON, &r.CreatedAt, &r.UpdatedAt, &r.Hash, &ib, &ii, &rs); err == sql.ErrNoRows {
+	if err := row.Scan(&r.ID, &r.LogicalID, &r.Name, &r.SourceFormat, &sp, &r.SchemaVersion, &r.CanonicalJSON, &r.CreatedAt, &r.UpdatedAt, &r.Hash, &ib, &ii, &rs); err == sql.ErrNoRows {
 		return StoredTemplate{}, ErrNotFound
 	} else if err != nil {
 		return StoredTemplate{}, fmt.Errorf("state: get template: %w", err)
