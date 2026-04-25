@@ -1,62 +1,107 @@
-# blackframe-ui
+---
+name: blackframe-ui
+description: Use when modifying the implemented Bubble Tea cockpit in internal/ui, TUI-facing internal/app.TUIService wiring, TUI refresh/inspect/open/resume actions, or UI rendering of current backend reports.
+---
 
-## 1. Purpose
+# Blackframe UI
 
-Constrain **Bubble Tea** work so the TUI remains a **thin, keyboard-driven shell** over existing services and inspect data — not a second workspace engine and not a tmux client.
+## Purpose
 
-## 2. When to use this skill
+This skill covers the implemented Bubble Tea cockpit. The TUI is a thin control surface over existing app services and reports, not a terminal emulator or execution engine.
 
-- Editing `internal/ui/*`, keymaps, views, or `internal/app` types used **only** for TUI snapshots (`TUISnapshot`, backend loading).
-- Adding cockpit screens that list workspaces/templates/sessions.
+## When To Use
 
-## 3. Core concepts
+Use this for changes in `internal/ui`, `internal/app.TUIService`, the `blackframe tui` command, TUI key handling, TUI view models, or TUI dispatch of existing actions.
 
-- **Intended shape:** Bubble Tea **Model** (`internal/ui/model.go`) drives views; **Backend** interface (implemented in `internal/app`) supplies data (e.g. snapshot + inspect) so the UI does not import SQLite or tmux directly.
-- **Thin UI:** `Update`/`View` orchestrate display and keys; **no** workspace open/plan/tmux logic inside `internal/ui` — delegate to app/service calls.
-- **TUI as shell:** Full-screen tools (`k9s`, `nvim`, …) run **in tmux panes**, not rendered inside custom widgets.
-- **JSON / report builders** (`internal/inspect/jsonout.go`, `internal/health/doctor_data.go`, `internal/app/jsonwriter.go`) are the pattern for machine-readable output that a richer UI can reuse later.
+## Core Concepts
 
-## 4. What exists today
+- `blackframe tui` starts the Bubble Tea program from `cmd/blackframe/main.go`.
+- `internal/ui` owns presentation, selection state, key handling, prompts, and rendering.
+- `internal/app.TUIService` is the facade between the TUI and backend packages.
+- The TUI renders existing truth: doctor data, persisted workspaces, normalized templates, and inspect session reports.
+- Mutating actions dispatch to existing workspace service methods.
 
-- **`internal/ui`:** `model.go`, `update.go`, `keymap.go`, `types.go` — home/help/prompt flows, cursors for workspace/template/session lists, `lastInspect` from inspect package.
-- **`internal/app`:** `NewTUIService`, snapshot assembly for UI — check current `internal/app` for TUI entry (`NewApp` in ui uses `app.NewTUIService(configDir)`).
-- **Primary operator surface (current phase):** still the **CLI** in `cmd/blackframe`; TUI is early scaffolding.
+## What Exists Today
 
-## 5. Rules / invariants
+Current screens:
 
-- **No `internal/tmux` imports** from `internal/ui`.
-- **No duplicated planner** (`BuildPlanFromIR`) or template resolution in the UI — call app/backend.
-- **No terminal emulation** for arbitrary subprocess TUIs inside Bubble Tea.
-- **Ctrl-a** is off-limits as an app prefix (tmux collision); respect existing keymap direction in `keymap.go` / AGENTS.md hints.
+- Home: doctor/consistency counts, recent workspaces, templates, and session summary.
+- Workspaces: persisted workspace list and selected workspace detail.
+- Templates: imported SQLite templates and bundle templates, with normalized details.
+- Sessions: inspect-session consistency summary, workspace classes, and orphan sessions.
+- Help overlay.
 
-## 6. Common pitfalls
+Current actions:
 
-- Fat `Update` handlers that parse config or open DB — push to `internal/app` or services.
-- New views that bypass inspect types and re-implement consistency logic.
-- Blocking the event loop on long tmux or network calls — use `tea.Cmd` patterns.
+- Refresh all backend data manually with `r`.
+- Inspect selected workspace/session with `Enter` or `i`.
+- Open/reopen selected workspace with `o`.
+- Resume selected workspace with `a`.
+- Open selected template with `o` after a narrow target prompt.
 
-## 7. Safe extension points
+Current navigation:
 
-- New **read-only views** fed by existing JSON structs or small snapshot extensions.
-- **Keymap** tables wired to backend actions (when `internal/actions` exists, route through it).
-- **Loading/error** UX around existing backend methods.
+- `1`/`2`/`3`/`4` switch views.
+- `Tab`, `Shift-Tab`, `h`, `l` cycle views.
+- `j`/`k` or arrows move list selection.
+- `?` toggles help.
+- `q` closes help or quits.
 
-## 8. Validation / test expectations
+Explicit deferrals:
 
-- UI package tests if/when added; at minimum `go test ./...` after UI changes must pass.
-- Manual smoke: `internal/ui.NewApp` path if exposed via a command (verify entry in `cmd` / `app` before documenting).
+- No command palette yet.
+- No repair actions in the TUI yet.
+- No background polling.
+- No broad target picker/browser.
+- No embedded PTY, terminal rendering, or in-process terminal tools.
 
-## 9. Related files and packages
+## Rules / Invariants
 
-| Role | Path |
-|------|------|
-| Bubble Tea model | `internal/ui/model.go`, `update.go` |
-| Keys / views | `internal/ui/keymap.go`, `types.go` |
-| Backend / snapshot | `internal/app` (TUI service constructors) |
-| Data for inspect pane | `internal/inspect` types consumed by UI |
+- UI remains thin and action-driven.
+- No tmux calls in `internal/ui`.
+- No duplicated workspace planner logic in UI.
+- No duplicated template resolution logic in UI.
+- No direct SQLite writes from UI.
+- No repair policy in UI.
+- Refresh reads through `TUIService`; actions dispatch through `TUIService`.
+- Manual refresh is the current model; do not add background polling casually.
 
-**Prerequisite:** [../blackframe-bootstrap/SKILL.md](../blackframe-bootstrap/SKILL.md). For data semantics: [../blackframe-workspaces/SKILL.md](../blackframe-workspaces/SKILL.md), [../blackframe-inspect-repair/SKILL.md](../blackframe-inspect-repair/SKILL.md).
+## Common Pitfalls
 
-## Deferred (do not document as shipped)
+- Making `Update()` perform backend planning or repair decisions.
+- Rebuilding report models in UI instead of extending `TUIService` or existing report builders.
+- Adding terminal preview panes or PTY widgets.
+- Treating UI selection state as runtime truth.
+- Adding keybindings that collide with tmux prefix assumptions.
+- Documenting deferred features as available.
 
-- Embedded PTY terminals, full command palette productization, plugin marketplace, heavy forms, remappable keymaps **enforced** beyond hints — align with AGENTS.md phase guidance.
+## Safe Extension Points
+
+- Add display-only projection fields to `app.TUISnapshot` or `app.TUITemplate`.
+- Add small app facade methods when the UI needs an existing backend action.
+- Add modal prompts only for narrow arguments that existing services already understand.
+- Add deterministic model/update/helper tests in `internal/ui`.
+- Add future target selection by reading target registries through app/service code, not by inventing UI-side target truth.
+
+## Validation / Test Expectations
+
+- Run `go test ./internal/ui ./internal/app`.
+- Run `go test ./...` before finishing cross-package UI work.
+- Test key transitions, cursor clamping, prompt parsing, and action dispatch with fake backends.
+- Manual smoke test when terminal behavior changes: `go run ./cmd/blackframe tui`, switch views, refresh, inspect, open/resume if safe, quit cleanly.
+
+## Related Files And Packages
+
+- `cmd/blackframe/main.go`
+- `internal/app/tui_data.go`
+- `internal/ui/model.go`
+- `internal/ui/update.go`
+- `internal/ui/view.go`
+- `internal/ui/selectors.go`
+- `internal/ui/keymap.go`
+- `internal/ui/theme.go`
+- `internal/ui/update_test.go`
+- `internal/health`
+- `internal/inspect`
+- `internal/workspaces`
+

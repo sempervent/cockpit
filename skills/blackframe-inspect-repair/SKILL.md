@@ -1,66 +1,88 @@
-# blackframe-inspect-repair
+---
+name: blackframe-inspect-repair
+description: Use when modifying blackframe consistency inspection, doctor data, stale/drift/orphan truth models, narrow repair commands, JSON/text reports, or internal/inspect and internal/health behavior.
+---
 
-## 1. Purpose
+# Blackframe Inspect And Repair
 
-Keep the **truth model** honest: what SQLite says, what tmux actually has, and what repair is allowed to do **without** lying or auto-healing dangerously. For agents touching `internal/inspect`, `internal/health`, doctor output, or repair CLI.
+## Purpose
 
-## 2. When to use this skill
+This skill covers the truth model for SQLite + config + tmux consistency, and the intentionally narrow repair operations that update state only when they can defend what happened.
 
-- Changing `inspect sessions|workspace`, `repair workspace`, `repair orphan-sessions`, or `doctor`.
-- Classifying healthy / stale / drifted / orphan.
-- Correlating `pane_bindings` with live `tmux` pane ids (`ListLiveSession`, `FlatPanesInSessionOrder`).
+## When To Use
 
-## 3. Core concepts
+Use this for `internal/inspect`, `internal/health`, repair CLI commands, JSON/text report shapes, stale/drift/orphan classification, or doctor consistency counts.
 
-- **Stale (workspace row):** DB references a `tmux_session` that **does not exist** on the server (`HasSession` false). May be marked via `resume` or repair `--mark-stale` with a reason.
-- **Drifted:** Session **exists** but pane **counts** or **pane_id sets** do not match what SQLite/bindings expect (manual splits, killed panes, etc.).
-- **Orphan (tmux):** Session name matches **managed prefix pattern** (`session_prefix` + `-` + suffix) but **no** `workspaces.tmux_session` references it — not auto-deleted.
-- **Rebind (`--rebind-if-same-plan`):** Only when live layout **per-window pane counts** match the **current** `BuildPlanFromIR` for stored `template_id` + target — updates **SQLite** `pane_bindings` to new tmux ids; **does not** recreate layout in tmux.
-- **Mark stale:** Refuses if tmux session **still exists** — avoids recording a false “gone” state.
-- **Orphan remove:** Only removes a session name that appeared in **`orphan-sessions --list`** (explicit operator step).
-- **Doctor:** Loads config, state DB path, tmux availability, and **consistency-style counts** (see `internal/health`).
+## Core Concepts
 
-## 4. What exists today
+- Inspection correlates persisted workspace rows, pane bindings, live tmux sessions/panes, and config/template context.
+- Healthy means SQLite bindings and live tmux line up.
+- Stale means a workspace row points at a missing tmux session.
+- Drifted means the session exists but pane ids/counts do not match stored bindings.
+- Orphan tmux means a prefix-managed tmux session exists without a matching `workspaces.tmux_session`.
+- Warnings are acceptable when a partial truth can still be reported.
 
-- **`internal/inspect`:** `Engine`, `build.go`, `eval.go`, `repair.go` (`TryRebindIfSameShape`, mark stale), `render.go`, `jsonout.go`, tests.
-- **`internal/health`:** `doctor_data.go`, `health.go` — JSON-friendly doctor payload.
-- **`internal/tmux`:** `livesession.go` — structured live session for correlation (inspect uses this; repair uses plan shape + live listing).
-- **CLI:** `cmd/blackframe` + `internal/app` — inspect/repair subcommands, `--json` on supported paths.
+## What Exists Today
 
-**Repair reopen path** uses `templates.ResolveTemplateIR` + `BuildPlanFromIR` so **imported** templates participate in rebind/reopen same as bundle.
+- Engine and report building: `internal/inspect/build.go`.
+- Classification types: `internal/inspect/types.go`.
+- Evaluation helpers: `internal/inspect/eval.go`.
+- Text reports: `internal/inspect/render.go`.
+- JSON reports: `internal/inspect/jsonout.go`.
+- Repair operations: `internal/inspect/repair.go`.
+- Doctor data: `internal/health/doctor_data.go`.
+- CLI wiring: `internal/app/inspect_repair_cmd.go`, `internal/app/doctor.go`.
 
-## 5. Rules / invariants
+Current repair operations:
 
-- **Refuse** when facts do not match assumptions (e.g. rebind if pane counts differ; mark stale if session still there).
-- **Do not** silently kill tmux sessions except through **explicit** orphan remove with list guardrails.
-- **Do not** scrape pane **content** for truth — use **pane ids**, counts, and stored bindings.
-- **Inspect** should stay explainable in text and JSON (`jsonout.go` structs).
+- `repair workspace <id> --mark-stale`: refuses if tmux still has the session; records stale only when the session is gone.
+- `repair workspace <id> --rebind-if-same-plan`: rewrites pane bindings only when the live per-window pane counts match the current template+target plan.
+- `repair orphan-sessions --list`: lists app-managed tmux sessions not bound in SQLite.
+- `repair orphan-sessions --remove <exact-session>`: kills only an exact prefix-managed orphan that still appears as orphan.
 
-## 6. Common pitfalls
+The TUI currently displays session inspection data and can inspect selected workspaces. It does not expose repair actions.
 
-- Broadening rebind to “fix any drift” — current contract is **narrow** and count-based.
-- Writing repair that calls tmux outside `internal/tmux` or that mutates unrelated user sessions.
-- Treating doctor JSON as optional afterthought — scripts may depend on stable field names; change with care.
+## Rules / Invariants
 
-## 7. Safe extension points
+- Tell the truth; do not auto-heal recklessly.
+- Refuse when a repair cannot prove safety.
+- Do not delete or mutate tmux sessions unless they are clearly app-managed and selected by exact name.
+- Do not hide drift by silently rewriting state.
+- Do not capture arbitrary pane contents for normal inspection.
+- Keep tmux listing/parsing in `internal/tmux`.
+- Keep repair policy in `internal/inspect`, not UI.
 
-- New **inspect classifications** or JSON fields with tests and README table updates.
-- **Stricter repair** gates (more checks) preferred over looser auto-fix.
-- Additional **consistency metrics** in doctor with clear degraded semantics.
+## Common Pitfalls
 
-## 8. Validation / test expectations
+- Treating DB status alone as truth when tmux says otherwise.
+- Marking stale while the session still exists.
+- Rebinding when pane counts differ.
+- Removing sessions by fuzzy prefix matching.
+- Turning warnings into fatal errors when partial reporting is more useful.
+- Updating JSON output shapes casually; they are script-facing.
 
-- `go test ./internal/inspect/...`, `./internal/health/...`.
-- When changing repair rules: extend `repair_test.go` / inspect tests; verify refusal paths.
+## Safe Extension Points
 
-## 9. Related files and packages
+- Add new consistency classes only if reports, JSON, docs, and tests all reflect the semantics.
+- Add repair actions only when their refusal cases are clear and testable.
+- Add doctor counts by deriving from inspect data rather than inventing a parallel model.
+- Add TUI repair later through app/service actions, not direct UI mutation.
 
-| Role | Path |
-|------|------|
-| Inspect engine | `internal/inspect/build.go`, `eval.go`, `repair.go` |
-| JSON shapes | `internal/inspect/jsonout.go` |
-| Doctor | `internal/health/doctor_data.go`, `internal/app/doctor.go` |
-| Live tmux shape | `internal/tmux/livesession.go` |
-| Plan for rebind | `internal/workspaces/plan.go` |
+## Validation / Test Expectations
 
-**Prerequisite:** [../blackframe-bootstrap/SKILL.md](../blackframe-bootstrap/SKILL.md). Pair with [../blackframe-workspaces/SKILL.md](../blackframe-workspaces/SKILL.md) when repair depends on plan shape or template resolution.
+- Run `go test ./internal/inspect ./internal/health ./internal/app`.
+- Add focused tests for stale, drifted, orphan, and refusal behavior.
+- Test JSON report mapping when changing report structs.
+- Use live tmux only for narrow integration tests; parser/evaluator behavior should be unit-testable.
+
+## Related Files And Packages
+
+- `internal/inspect/types.go`
+- `internal/inspect/build.go`
+- `internal/inspect/eval.go`
+- `internal/inspect/repair.go`
+- `internal/inspect/jsonout.go`
+- `internal/health/doctor_data.go`
+- `internal/app/inspect_repair_cmd.go`
+- `internal/tmux/livesession.go`
+
