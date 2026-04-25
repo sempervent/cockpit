@@ -14,7 +14,8 @@
 - **Inspection** in [`internal/inspect`](internal/inspect): correlates SQLite, config, and live [`internal/tmux`](internal/tmux) (windows and panes per session via [`ListLiveSession`](internal/tmux/livesession.go)); classifies **healthy** / **stale** (DB row, tmux session gone) / **drifted** (session exists but pane counts or `pane_id` sets differ) / **orphan** tmux (prefix `session_prefix-…` and no `workspaces.tmux_session` match).
 - **Target resolution** in [`internal/targets`](internal/targets) for `host`, `cluster`, and `project` (from YAML registries).
 - **JSON output** ([`--json`](#json-output-and-scripting)) for doctor, inspect, `workspace list`/`inspect`, and repair subcommands — stable structs in [`internal/health/doctor_data.go`](internal/health/doctor_data.go) and [`internal/inspect/jsonout.go`](internal/inspect/jsonout.go), written via [`internal/app/jsonwriter.go`](internal/app/jsonwriter.go). Success prints **one** JSON value on stdout; failures use **stderr** and a non-zero exit (no JSON error envelope in this phase).
-- **CLI** (text default; no thick TUI in this pass): `config validate`, `tmux inspect`, **doctor** (includes sqlite↔tmux **consistency** counts), plus:
+- **Bubble Tea cockpit shell:** `blackframe tui` renders home, workspace, template, and session/inspection views from existing backend reports. It can refresh, inspect, open/reopen, and resume through the app service layer. It does **not** embed terminal programs; tools still run in tmux.
+- **CLI** (text default): `config validate`, `tmux inspect`, **doctor** (includes sqlite↔tmux **consistency** counts), plus:
   - `open workspace <template-id | workspace-id> [--target-type T] --target-id ID`
   - `workspace list`, `workspace inspect <id>` (full inspect text; same as `inspect workspace <id>`)
   - `inspect sessions` — all workspaces, pane **DB vs live** summary, **orphan** session names
@@ -44,7 +45,7 @@
 
 **Still not built (by design in this pass)**
 
-- Bubble Tea home/palette, **rich** TUI session inspector, plugins, web UI, hook daemons, or embedded terminal emulation.
+- Command palette, plugins, web UI, hook daemons, background polling, or embedded terminal emulation.
 - [Ctrl-a](https://en.wikipedia.org/wiki/Control-a) is intentionally unused as an app prefix; keymap hints in config are not enforced here.
 
 ## Template IR and multi-format ingest
@@ -139,7 +140,33 @@ Default config directory: `./configs/examples` unless you set `BLACKFRAME_CONFIG
 go run ./cmd/blackframe config validate
 go run ./cmd/blackframe doctor
 go run ./cmd/blackframe tmux inspect
+go run ./cmd/blackframe tui
 ```
+
+### TUI cockpit
+
+`blackframe tui` launches the first Bubble Tea cockpit shell. It is a control surface over the same truth models used by the CLI:
+
+- **Home:** doctor/consistency counts, recent persisted workspaces, imported/bundle templates, stale/drift/orphan summary.
+- **Workspaces:** persisted SQLite workspace rows with template, target, status, tmux session, timestamps, and inspect details.
+- **Templates:** imported SQLite templates plus bundle templates from `workspaces.yaml`, showing source, target kinds, row id/logical id, tags, windows, and panes.
+- **Sessions:** inspect-session consistency summary with healthy/stale/drifted workspaces and managed orphan tmux sessions.
+
+Keys:
+
+| Key | Action |
+|-----|--------|
+| `1` / `2` / `3` / `4` | Switch Home / Workspaces / Templates / Sessions |
+| `Tab`, `Shift-Tab`, `h`, `l` | Cycle top-level views |
+| `j`, `k` | Move selection |
+| `Enter`, `i` | Inspect selected workspace/session |
+| `r` | Refresh backend reports |
+| `o` | Open/reopen selected workspace, or open selected template after a narrow target prompt |
+| `a` | Resume selected workspace |
+| `?` | Toggle help |
+| `q` | Close help or quit |
+
+Template open prompts are intentionally narrow. If a template has one target kind, enter the target id. If it supports multiple kinds, enter `kind/id` such as `host/pi-k3s-0`. All open/resume operations route through the existing workspace service; the TUI never constructs tmux commands.
 
 **Workspace / runtime**
 
