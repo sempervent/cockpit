@@ -15,7 +15,7 @@ type SessionsInspectionJSON struct {
 	Summary         SessionSummary    `json:"summary"`
 	Workspaces      []WorkspaceInJSON `json:"workspaces"`
 	OrphanSessions  []string          `json:"orphan_sessions"`
-	OrphanMetadatum []TmuxOrphan      `json:"orphan_metadata,omitempty"`
+	OrphanMetadata  []TmuxOrphan     `json:"orphan_metadata,omitempty"`
 	Warnings        []string          `json:"warnings,omitempty"`
 }
 
@@ -38,8 +38,18 @@ type WorkspaceInJSON struct {
 	HasTmux     bool              `json:"has_tmux_session"`
 	PaneRowsDB  int               `json:"pane_rows_sqlite"`
 	PanesTmux   int               `json:"panes_tmux"`
-	LivePaneIds []string          `json:"live_pane_ids,omitempty"`
-	PaneRows    []PaneView        `json:"panes"`
+	LivePaneIds []string         `json:"live_pane_ids,omitempty"`
+	Panes       []PaneRowJ       `json:"panes"`
+}
+
+// PaneRowJ is [PaneView] with stable json field names.
+type PaneRowJ struct {
+	BindingID    int64     `json:"binding_id"`
+	ToolID       string    `json:"tool_id"`
+	Window       string    `json:"window_index"`
+	PaneInDB     string    `json:"pane_id_in_db"`
+	Class        PaneClass `json:"class"`
+	StillInTmux  bool      `json:"still_in_tmux"`
 }
 
 // WorkspaceInspectJSON is the payload for `inspect workspace <id> --json`.
@@ -92,7 +102,7 @@ func NewSessionsInspectionJSON(rep *SessionsReport) *SessionsInspectionJSON {
 		Command:         "inspect sessions",
 		SessionPrefix:   rep.SessionPrefix,
 		OrphanSessions:  make([]string, 0, len(rep.OrphansTmux)),
-		OrphanMetadatum: append([]TmuxOrphan(nil), rep.OrphansTmux...),
+		OrphanMetadata:  append([]TmuxOrphan(nil), rep.OrphansTmux...),
 		Warnings:        append([]string(nil), rep.Warnings...),
 	}
 	for _, o := range rep.OrphansTmux {

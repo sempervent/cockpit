@@ -20,6 +20,7 @@ func main() {
 		logg.Error("arg parse", "err", err)
 		os.Exit(1)
 	}
+	rest, asJSON := app.ParseJSONFlag(rest)
 	if a, aerr := filepath.Abs(dir); aerr == nil {
 		dir = a
 	}
@@ -40,7 +41,7 @@ func main() {
 			code = 1
 			break
 		}
-		app.RunDoctor(os.Stdout, dir)
+		app.RunDoctor(os.Stdout, dir, asJSON)
 	case rest[0] == "config" && len(rest) == 2 && rest[1] == "validate":
 		if e := app.ValidateConfigPrint(os.Stdout, dir); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "config: %v\n", e)
@@ -65,22 +66,22 @@ func main() {
 			code = 1
 		}
 	case rest[0] == "workspace" && len(rest) == 2 && rest[1] == "list":
-		if e := app.RunWorkspaceList(os.Stdout, dir); e != nil {
+		if e := app.RunWorkspaceList(os.Stdout, dir, asJSON); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "list: %v\n", e)
 			code = 1
 		}
 	case rest[0] == "workspace" && len(rest) == 3 && rest[1] == "inspect":
-		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2]); e != nil {
+		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2], asJSON); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
 			code = 1
 		}
 	case rest[0] == "inspect" && len(rest) == 2 && rest[1] == "sessions":
-		if e := app.RunInspectSessions(os.Stdout, dir); e != nil {
+		if e := app.RunInspectSessions(os.Stdout, dir, asJSON); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
 			code = 1
 		}
 	case rest[0] == "inspect" && len(rest) >= 3 && rest[1] == "workspace":
-		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2]); e != nil {
+		if e := app.RunInspectWorkspace(os.Stdout, dir, rest[2], asJSON); e != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "inspect: %v\n", e)
 			code = 1
 		}
@@ -94,12 +95,12 @@ func main() {
 		}
 		switch {
 		case markStale && !rebind:
-			if e := app.RunRepairMarkStale(os.Stdout, dir, wid, reason); e != nil {
+			if e := app.RunRepairMarkStale(os.Stdout, dir, wid, reason, asJSON); e != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
 				code = 1
 			}
 		case rebind && !markStale:
-			if e := app.RunRepairRebind(os.Stdout, dir, wid); e != nil {
+			if e := app.RunRepairRebind(os.Stdout, dir, wid, asJSON); e != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
 				code = 1
 			}
@@ -109,19 +110,20 @@ func main() {
 		}
 	case rest[0] == "repair" && len(rest) >= 3 && rest[1] == "orphan-sessions":
 		if len(rest) == 3 && rest[2] == "--list" {
-			if e := app.RunOrphanList(os.Stdout, dir); e != nil {
+			if e := app.RunOrphanList(os.Stdout, dir, asJSON); e != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
 				code = 1
 			}
 			break
 		}
 		if len(rest) == 4 && rest[2] == "--remove" {
-			if e := app.RunOrphanRemove(os.Stdout, dir, rest[3]); e != nil {
+			if e := app.RunOrphanRemove(os.Stdout, dir, rest[3], asJSON); e != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "repair: %v\n", e)
 				code = 1
 			}
 			break
 		}
+		// allow --list --json via stripped order: "repair" "orphan-sessions" "--list" is len 3, already handled. For "--json" stripped early, asJSON is set. Good.
 		_, _ = fmt.Fprintln(os.Stderr, "repair orphan-sessions: use --list or --remove <exact-session-name>")
 		code = 1
 	case rest[0] == "resume" && len(rest) == 3 && rest[1] == "workspace":
@@ -144,7 +146,7 @@ func usage(w io.Writer) {
 	_, _ = io.WriteString(w, `blackframe — tmux-backed homelab cockpit (workspace + config + health)
 
 Usage:
-  blackframe [flags] <command>
+  blackframe [flags] <command> [--json]
 
 Commands:
   doctor                     Config + tmux + state + SQLite/tmux consistency (best effort)
@@ -162,6 +164,7 @@ Commands:
 
 Flags:
   -C, --config-dir <path>   Config directory (default: ./configs/examples or $BLACKFRAME_CONFIG_DIR)
+  --json                    Print JSON to stdout (supported on doctor, inspect, workspace list/inspect, repair*)
 
 Env:
   BLACKFRAME_CONFIG_DIR  Default config directory when -C is not given
