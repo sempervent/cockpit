@@ -23,4 +23,12 @@ func TestInferKind(t *testing.T) {
 	if e2 == nil {
 		t.Fatal("expected err for multiple")
 	}
+	_, e3 := InferTargetKinds([]string{"host"}, "x")
+	if e3 != nil {
+		t.Fatal(e3)
+	}
+	_, e4 := InferTargetKinds([]string{"host", "cluster"}, "x")
+	if e4 == nil {
+		t.Fatal("expected err for multiple kinds")
+	}
 }

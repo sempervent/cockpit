@@ -10,9 +10,9 @@ import (
 
 	"github.com/joshuagrant/cockpit/internal/state"
 	"github.com/joshuagrant/cockpit/internal/targets"
+	"github.com/joshuagrant/cockpit/internal/templates"
 	"github.com/joshuagrant/cockpit/internal/tmux"
 	"github.com/joshuagrant/cockpit/internal/workspaces"
-	"github.com/joshuagrant/cockpit/pkg/models"
 )
 
 // MarkWorkspaceStaleIfGone sets [state.StatusStale] and stale_reason when tmux has no such session. Refuses if the session still exists.
@@ -58,11 +58,11 @@ func (e *Engine) TryRebindIfSameShape(ctx context.Context, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	t, err := workspaces.FindTemplate(e.Bundle, w.TemplateID)
+	ir, err := templates.ResolveIR(ctx, e.St, e.Bundle, w.TemplateID)
 	if err != nil {
 		return "", err
 	}
-	if err := validateTemplateTarget(t, w.TargetType); err != nil {
+	if err := workspaces.ValidateIRTargets(ir, w.TargetType); err != nil {
 		return "", err
 	}
 	kind, err := targets.ParseKind(w.TargetType)
@@ -82,7 +82,7 @@ func (e *Engine) TryRebindIfSameShape(ctx context.Context, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	plan, err := workspaces.BuildPlan(e.Bundle, e.Pfx, t, w.ID, w.TmuxSession, wdir, kind, w.TargetID, ref.Label, d)
+	plan, err := workspaces.BuildPlanFromIR(e.Bundle, e.Pfx, ir, w.ID, w.TmuxSession, wdir, kind, w.TargetID, ref.Label, d)
 	if err != nil {
 		return "", err
 	}
@@ -116,25 +116,12 @@ func (e *Engine) TryRebindIfSameShape(ctx context.Context, id string) (string, e
 			return "", err
 		}
 	}
-	note := fmt.Sprintf("rebound %d pane target ids to live session %q (plan shape matched template %s)", len(binds), w.TmuxSession, t.ID)
+	note := fmt.Sprintf("rebound %d pane target ids to live session %q (plan shape matched template %s)", len(binds), w.TmuxSession, ir.ID)
 	if err := e.St.SetWorkspaceStatusActiveWithNote(ctx, id, now, now, note); err != nil {
 		return "", err
 	}
 	_ = e.St.AddWorkspaceEvent(ctx, id, "repair_rebind", note)
 	return note, nil
-}
-
-func validateTemplateTarget(t *models.WorkspaceTemplate, want string) error {
-	allowed := false
-	for _, x := range t.TargetTypes {
-		if x == want {
-			allowed = true
-		}
-	}
-	if !allowed {
-		return fmt.Errorf("template %q does not list target type %q in target_types", t.ID, want)
-	}
-	return nil
 }
 
 func workDirForRebind(ref targets.Ref, k targets.Kind) (string, error) {

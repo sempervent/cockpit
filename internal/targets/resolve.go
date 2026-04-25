@@ -117,14 +117,26 @@ func FromBundle(b models.Bundle, k Kind, id string) (Ref, error) {
 // InferKind from a single [models.WorkspaceTemplate].TargetTypes list.
 // If the template lists exactly one type, that type is used; otherwise the caller must pass it explicitly.
 func InferKind(t models.WorkspaceTemplate) (Kind, error) {
-	tt := t.TargetTypes
-	if len(tt) == 0 {
-		return "", fmt.Errorf("template %q has no target_types (or legacy targets): cannot infer", t.ID)
+	return InferTargetKinds(t.TargetTypes, t.ID)
+}
+
+// InferTargetKinds infers a single [Kind] when kinds contains exactly one entry (normalized names).
+func InferTargetKinds(kinds []string, templateID string) (Kind, error) {
+	if len(kinds) == 0 {
+		ref := templateID
+		if ref == "" {
+			ref = "(template)"
+		}
+		return "", fmt.Errorf("template %q has no target kinds: cannot infer", ref)
 	}
-	if len(tt) == 1 {
-		return ParseKind(tt[0])
+	if len(kinds) == 1 {
+		return ParseKind(kinds[0])
 	}
-	return "", fmt.Errorf("template %q has multiple target types: choose one with --target-type", t.ID)
+	ref := templateID
+	if ref == "" {
+		ref = "(template)"
+	}
+	return "", fmt.Errorf("template %q has multiple target kinds: choose one with --target-type", ref)
 }
 
 // ParseKind maps strings from YAML to [Kind].

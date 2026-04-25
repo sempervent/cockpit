@@ -10,6 +10,7 @@ import (
 
 	"github.com/joshuagrant/cockpit/internal/state"
 	"github.com/joshuagrant/cockpit/internal/targets"
+	"github.com/joshuagrant/cockpit/internal/templates"
 	"github.com/joshuagrant/cockpit/internal/tmux"
 	"github.com/joshuagrant/cockpit/pkg/models"
 )
@@ -56,33 +57,32 @@ func (s *Service) OpenByName(ctx context.Context, name, targetTypeS, targetID st
 	if !errors.Is(e, state.ErrNotFound) {
 		return "", e
 	}
-	// not a workspace id — try template
-	t, err := FindTemplate(s.Bundle, name)
+	// not a workspace id — resolve template IR from SQLite or config
+	ir, err := templates.ResolveIR(ctx, s.St, s.Bundle, name)
 	if err != nil {
 		return "", fmt.Errorf("open: %q is not a known workspace id and not a template: %v", name, err)
 	}
-	tt, err := resolveTypeFlags(t, targetTypeS, targetID)
+	tt, err := resolveTypeFlagsIR(ir, targetTypeS, targetID)
 	if err != nil {
 		return "", err
 	}
 	if targetID == "" {
 		return "", fmt.Errorf("open: --target-id is required (target type: %q)", string(tt))
 	}
-	return s.openNewFromTemplate(ctx, t, tt, targetID)
+	return s.openNewFromTemplate(ctx, ir, tt, targetID)
 }
 
-// resolveTypeFlags returns kind from --target-type or from template.
-func resolveTypeFlags(t *models.WorkspaceTemplate, ttype, tid string) (targets.Kind, error) {
+func resolveTypeFlagsIR(ir *templates.IR, ttype, tid string) (targets.Kind, error) {
 	if ttype == "" {
 		if tid == "" {
 			return "", fmt.Errorf("no target: pass --target-id; add --target-type if the template allows multiple")
 		}
-		return targets.InferKind(*t)
+		return targets.InferTargetKinds(ir.TargetKinds, ir.ID)
 	}
 	return targets.ParseKind(ttype)
 }
 
-func (s *Service) openNewFromTemplate(ctx context.Context, t *models.WorkspaceTemplate, kind targets.Kind, tid string) (string, error) {
+func (s *Service) openNewFromTemplate(ctx context.Context, ir *templates.IR, kind targets.Kind, tid string) (string, error) {
 	if !s.TC.IsAvailable() {
 		return "", fmt.Errorf("tmux: not on PATH; cannot open workspace")
 	}
@@ -91,7 +91,7 @@ func (s *Service) openNewFromTemplate(ctx context.Context, t *models.WorkspaceTe
 		return "", err
 	}
 	// one row per (template+target) — see unique index
-	wrow, e := s.St.GetWorkspaceByTemplateTarget(ctx, t.ID, string(kind), tid)
+	wrow, e := s.St.GetWorkspaceByTemplateTarget(ctx, ir.ID, string(kind), tid)
 	if e == nil {
 		// already opened — if session up, return; if down, repair
 		ok, e1 := s.TC.HasSession(ctx, wrow.TmuxSession)
@@ -109,19 +109,19 @@ func (s *Service) openNewFromTemplate(ctx context.Context, t *models.WorkspaceTe
 		return "", e
 	}
 	// new row
-	return s.createAndLaunch(ctx, t, ref, kind, tid)
+	return s.createAndLaunch(ctx, ir, ref, kind, tid)
 }
 
-func (s *Service) createAndLaunch(ctx context.Context, t *models.WorkspaceTemplate, ref targets.Ref, kind targets.Kind, tid string) (string, error) {
+func (s *Service) createAndLaunch(ctx context.Context, ir *templates.IR, ref targets.Ref, kind targets.Kind, tid string) (string, error) {
 	shell := s.Bundle.Global.App.DefaultShell
 	if shell == "" {
 		shell = "/bin/bash"
 	}
 	d := targets.NewData(ref, shell)
-	if err := s.validateTemplateTarget(t, string(kind)); err != nil {
+	if err := ValidateIRTargets(ir, string(kind)); err != nil {
 		return "", err
 	}
-	wid, err := s.allocateWorkspaceID(ctx, t, string(kind), tid)
+	wid, err := s.allocateWorkspaceID(ctx, ir, string(kind), tid)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +130,7 @@ func (s *Service) createAndLaunch(ctx context.Context, t *models.WorkspaceTempla
 	if err != nil {
 		return "", err
 	}
-	plan, err := BuildPlan(s.Bundle, s.Pfx, t, wid, sess, wdir, kind, tid, ref.Label, d)
+	plan, err := BuildPlanFromIR(s.Bundle, s.Pfx, ir, wid, sess, wdir, kind, tid, ref.Label, d)
 	if err != nil {
 		return "", err
 	}
@@ -141,8 +141,8 @@ func (s *Service) createAndLaunch(ctx context.Context, t *models.WorkspaceTempla
 	now := time.Now().UTC().Format(time.RFC3339)
 	ws := state.Workspace{
 		ID:          wid,
-		Name:        t.Label,
-		TemplateID:  t.ID,
+		Name:        ir.Label,
+		TemplateID:  ir.ID,
 		TargetType:  string(kind),
 		TargetID:    tid,
 		TmuxSession: plan.TmuxSession,
@@ -162,21 +162,22 @@ func (s *Service) createAndLaunch(ctx context.Context, t *models.WorkspaceTempla
 		wid, plan.TmuxSession, len(plan.WindowOrders), len(placed), plan.TmuxSession), nil
 }
 
-func (s *Service) validateTemplateTarget(t *models.WorkspaceTemplate, want string) error {
+// ValidateIRTargets checks that the resolved target type is allowed by the template IR.
+func ValidateIRTargets(ir *templates.IR, want string) error {
 	allowed := false
-	for _, x := range t.TargetTypes {
+	for _, x := range ir.TargetKinds {
 		if x == want {
 			allowed = true
 		}
 	}
 	if !allowed {
-		return fmt.Errorf("template %q does not list target type %q in target_types", t.ID, want)
+		return fmt.Errorf("template %q does not list target type %q in target_kinds", ir.ID, want)
 	}
 	return nil
 }
 
-func (s *Service) allocateWorkspaceID(ctx context.Context, t *models.WorkspaceTemplate, ttype, tid string) (string, error) {
-	base := BuildBaseWorkspaceID(t.ID, ttype, tid)
+func (s *Service) allocateWorkspaceID(ctx context.Context, ir *templates.IR, ttype, tid string) (string, error) {
+	base := BuildBaseWorkspaceID(ir.ID, ttype, tid)
 	exists, err := s.St.WorkspaceIDExists(ctx, base)
 	if err != nil {
 		return "", err
@@ -214,7 +215,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 	if !s.TC.IsAvailable() {
 		return "", fmt.Errorf("tmux: not on PATH")
 	}
-	t, err := FindTemplate(s.Bundle, w.TemplateID)
+	ir, err := templates.ResolveIR(ctx, s.St, s.Bundle, w.TemplateID)
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +223,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 	if err != nil {
 		return "", err
 	}
-	if err := s.validateTemplateTarget(t, w.TargetType); err != nil {
+	if err := ValidateIRTargets(ir, w.TargetType); err != nil {
 		return "", err
 	}
 	ref, err := targets.FromBundle(*s.Bundle, kind, w.TargetID)
@@ -238,7 +239,7 @@ func (s *Service) reopenExisting(ctx context.Context, w state.Workspace) (string
 	if err != nil {
 		return "", err
 	}
-	plan, err := BuildPlan(s.Bundle, s.Pfx, t, w.ID, w.TmuxSession, wdir, kind, w.TargetID, ref.Label, d)
+	plan, err := BuildPlanFromIR(s.Bundle, s.Pfx, ir, w.ID, w.TmuxSession, wdir, kind, w.TargetID, ref.Label, d)
 	if err != nil {
 		return "", err
 	}

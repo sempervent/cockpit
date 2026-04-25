@@ -2,9 +2,12 @@ package workspaces
 
 import (
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joshuagrant/cockpit/internal/targets"
+	"github.com/joshuagrant/cockpit/internal/templates"
 	"github.com/joshuagrant/cockpit/internal/tmux"
 	"github.com/joshuagrant/cockpit/pkg/models"
 )
@@ -41,6 +44,7 @@ type PaneStep struct {
 }
 
 // BuildPlan validates the template, renders commands, and fills split directions. kind/id identify the target.
+// Config-backed templates are converted to Template IR first so planning has a single path.
 func BuildPlan(
 	b *models.Bundle,
 	prefix string,
@@ -53,31 +57,57 @@ func BuildPlan(
 	if t == nil {
 		return nil, fmt.Errorf("BuildPlan: nil template")
 	}
-	if len(t.Windows) == 0 {
-		return nil, fmt.Errorf("template %q has no windows", t.ID)
+	ir, err := templates.FromWorkspaceTemplate(t)
+	if err != nil {
+		return nil, err
+	}
+	return BuildPlanFromIR(b, prefix, ir, workspaceID, tmuxSession, workdir, kind, tid, hostLabel, d)
+}
+
+// BuildPlanFromIR expands a normalized template IR into a launch plan (single execution path for config + DB templates).
+func BuildPlanFromIR(
+	b *models.Bundle,
+	prefix string,
+	ir *templates.IR,
+	workspaceID, tmuxSession, workdir string,
+	kind targets.Kind,
+	tid, hostLabel string,
+	d *targets.Data,
+) (*LaunchPlan, error) {
+	if ir == nil {
+		return nil, fmt.Errorf("BuildPlanFromIR: nil IR")
+	}
+	if len(ir.Windows) == 0 {
+		return nil, fmt.Errorf("template %q has no windows", ir.ID)
 	}
 	plan := &LaunchPlan{
 		WorkspaceID: workspaceID, TmuxSession: tmuxSession, WorkDir: workdir, HostLabel: hostLabel,
-		TemplateID: t.ID, TargetType: string(kind), TargetID: tid,
+		TemplateID: ir.ID, TargetType: string(kind), TargetID: tid,
 	}
-	for wi, win := range t.Windows {
+	for wi, win := range ir.Windows {
 		if strings.TrimSpace(win.Name) == "" {
-			return nil, fmt.Errorf("template %q window %d: name is required", t.ID, wi)
+			return nil, fmt.Errorf("template %q window %d: name is required", ir.ID, wi)
 		}
 		if len(win.Panes) == 0 {
-			return nil, fmt.Errorf("template %q window %q: no panes", t.ID, win.Name)
+			return nil, fmt.Errorf("template %q window %q: no panes", ir.ID, win.Name)
 		}
-		wp := WindowPlan{Name: win.Name, Index: wi, Panes: nil, Focus: win.Focus != nil && *win.Focus}
+		wp := WindowPlan{Name: win.Name, Index: wi, Panes: nil, Focus: win.Focus}
 		for pi, p := range win.Panes {
-			if strings.TrimSpace(p.Tool) == "" {
-				return nil, fmt.Errorf("template %q window %q pane %d: tool is required", t.ID, win.Name, pi)
+			pt := p.ToPaneTemplate()
+			if strings.TrimSpace(pt.Tool) == "" && strings.TrimSpace(pt.Command) == "" {
+				return nil, fmt.Errorf("template %q window %q pane %d: tool or command is required", ir.ID, win.Name, pi)
 			}
-			line, err := RenderPaneCommand(b, p, d)
+			line, err := RenderPaneCommand(b, pt, d)
 			if err != nil {
-				return nil, fmt.Errorf("template %q window %q pane %d: %w", t.ID, win.Name, pi, err)
+				return nil, fmt.Errorf("template %q window %q pane %d: %w", ir.ID, win.Name, pi, err)
 			}
+			line = applyEnvPrefix(p.Env, line)
 			if strings.TrimSpace(line) == "" {
-				return nil, fmt.Errorf("template %q window %q pane %d: empty resolved command (tool %q)", t.ID, win.Name, pi, p.Tool)
+				return nil, fmt.Errorf("template %q window %q pane %d: empty resolved command (tool %q)", ir.ID, win.Name, pi, p.Tool)
+			}
+			toolID := strings.TrimSpace(p.Tool)
+			if toolID == "" {
+				toolID = "_command"
 			}
 			split := strings.ToLower(strings.TrimSpace(p.Split))
 			if split == "" && pi > 0 {
@@ -85,14 +115,30 @@ func BuildPlan(
 			}
 			sdir, tdir, e := mapSplitDirection(split, pi)
 			if e != nil {
-				return nil, fmt.Errorf("template %q window %q pane %d: %w", t.ID, win.Name, pi, e)
+				return nil, fmt.Errorf("template %q window %q pane %d: %w", ir.ID, win.Name, pi, e)
 			}
-			wp.Panes = append(wp.Panes, PaneStep{IndexInWindow: pi, ToolID: p.Tool, RenderedCommand: line, Split: sdir, TmuxSplit: tdir})
+			wp.Panes = append(wp.Panes, PaneStep{IndexInWindow: pi, ToolID: toolID, RenderedCommand: line, Split: sdir, TmuxSplit: tdir})
 		}
 		plan.WindowOrders = append(plan.WindowOrders, wp)
 	}
 	_ = prefix
 	return plan, nil
+}
+
+func applyEnvPrefix(env map[string]string, cmd string) string {
+	if len(env) == 0 {
+		return cmd
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("export %s=%s", k, strconv.Quote(env[k])))
+	}
+	return strings.Join(parts, " && ") + " && " + cmd
 }
 
 func mapSplitDirection(raw string, paneIndex int) (name string, dir tmux.Split, err error) {
