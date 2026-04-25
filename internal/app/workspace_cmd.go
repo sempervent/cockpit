@@ -10,8 +10,11 @@ import (
 	"github.com/joshuagrant/cockpit/internal/workspaces"
 )
 
-// RunWorkspaceList prints every stored workspace.
-func RunWorkspaceList(w io.Writer, configDir string) error {
+// RunWorkspaceList prints every stored workspace or JSON.
+func RunWorkspaceList(w io.Writer, configDir string, asJSON bool) error {
+	if asJSON {
+		return RunWorkspaceListJSON(w, configDir)
+	}
 	if w == nil {
 		w = os.Stdout
 	}
@@ -22,25 +25,6 @@ func RunWorkspaceList(w io.Writer, configDir string) error {
 	defer st.Close()
 	svc := workspaces.NewService(b, st, &tmux.Client{})
 	t, e := svc.ListText(context.Background())
-	if e != nil {
-		return e
-	}
-	_, _ = io.WriteString(w, t)
-	return nil
-}
-
-// RunWorkspaceInspect prints one workspace.
-func RunWorkspaceInspect(w io.Writer, configDir, id string) error {
-	if w == nil {
-		w = os.Stdout
-	}
-	b, st, err := OpenStateFromConfigDir(configDir)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	svc := workspaces.NewService(b, st, &tmux.Client{})
-	t, e := svc.InspectText(context.Background(), id)
 	if e != nil {
 		return e
 	}

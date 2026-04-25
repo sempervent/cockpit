@@ -67,23 +67,32 @@ func (e *Engine) BuildSessionsReport(ctx context.Context) (*SessionsReport, erro
 	return rep, nil
 }
 
-// InspectWorkspace returns a single detailed view and stamps last_inspected in SQLite.
-func (e *Engine) InspectWorkspace(ctx context.Context, id string) (WorkspaceView, error) {
+// InspectFull returns the persisted row, bindings, and correlation view; stamps last_inspected in SQLite.
+func (e *Engine) InspectFull(ctx context.Context, id string) (state.Workspace, []state.PaneBinding, WorkspaceView, error) {
 	if e.St == nil {
-		return WorkspaceView{}, fmt.Errorf("inspect: no state store")
+		return state.Workspace{}, nil, WorkspaceView{}, fmt.Errorf("inspect: no state store")
 	}
 	w, err := e.St.GetWorkspace(ctx, id)
 	if err != nil {
-		return WorkspaceView{}, err
+		return state.Workspace{}, nil, WorkspaceView{}, err
 	}
 	binds, err := e.St.ListPaneBindingsByWorkspace(ctx, id)
 	if err != nil {
-		return WorkspaceView{}, err
+		return state.Workspace{}, nil, WorkspaceView{}, err
 	}
 	v, werr := e.viewForWorkspace(ctx, w, binds)
 	now := e.nowRFC()
 	_ = e.St.SetLastInspectedAt(ctx, w.ID, now, now)
-	return v, werr
+	if werr != nil {
+		return w, binds, v, werr
+	}
+	return w, binds, v, werr
+}
+
+// InspectWorkspace returns a single detailed view and stamps last_inspected in SQLite.
+func (e *Engine) InspectWorkspace(ctx context.Context, id string) (WorkspaceView, error) {
+	_, _, v, err := e.InspectFull(ctx, id)
+	return v, err
 }
 
 // Counts is a small aggregate (for doctor); does not write last_inspected.
